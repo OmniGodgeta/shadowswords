@@ -132,6 +132,9 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   // Netplay invite notifications (native poll while backgrounded).
   String? _notifyCid;
   String? _notifyOrigin;
+  String? _notifyKey;
+  String? _partyId;
+  bool _partyWatcher = false;
   bool _notifyOn = true;
   bool _inviteWatchRunning = false;
   bool _backgrounded = false;
@@ -140,6 +143,29 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   bool _partyActive = false;
   // An invite tapped while the app was cold-starting; applied after first load.
   String? _pendingInviteUrl;
+  bool _launchInviteChecked = false;
+  // Only reopen the system installer after the user was sent to grant
+  // "install unknown apps". Reopening on every resume stole the screen
+  // during a game or a call.
+  bool _updateNeedsPermission = false;
+
+  Future<void> _reclaimPartyEngine() async {
+    try {
+      final raw = await _native.invokeMethod('consumePartyEngine');
+      if (raw is! Map) return;
+      final id = (raw['id'] as String?)?.trim() ?? '';
+      if (id.isEmpty) return;
+      final watcher = raw['watcher'] == true;
+      _partyActive = true;
+      _partyId = id;
+      // Drop the hidden page before the foreground page joins, so two
+      // pollers never share the seat.
+      await _native.invokeMethod('partyEngineRelease');
+      await _controller.runJavaScript(
+        'window.__sswRejoinParty && window.__sswRejoinParty(${jsonEncode(id)}, ${watcher ? 'true' : 'false'});',
+      );
+    } catch (_) {}
+  }
 
   void _syncInviteWatch() {
     final want = _backgrounded && _notifyOn &&
@@ -147,7 +173,11 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     if (want == _inviteWatchRunning) return;
     _inviteWatchRunning = want;
     if (want) {
-      _native.invokeMethod('startInviteWatch', {'cid': _notifyCid, 'origin': _notifyOrigin});
+      _native.invokeMethod('startInviteWatch', {
+        'cid': _notifyCid,
+        'origin': _notifyOrigin,
+        'notifyKey': _notifyKey,
+      });
     } else {
       _native.invokeMethod('stopInviteWatch');
     }
@@ -165,6 +195,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     _initConnectivity();
     _initHomeWidget();
     _checkForUpdate();
+    _takeLaunchInvite();
     _romImport = RomImport(
       runJs: (js) async {
         if (!_firstLoadDone) return false;
@@ -242,19 +273,46 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
             final d = jsonDecode(msg.message) as Map;
             _notifyCid = (d['cid'] as String?)?.trim();
             _notifyOrigin = (d['origin'] as String?)?.trim();
+            final key = (d['notifyKey'] as String?)?.trim();
+            if (key != null && key.isNotEmpty) _notifyKey = key;
+            final partyId = (d['partyId'] as String?)?.trim();
+            if (partyId != null && partyId.isNotEmpty) _partyId = partyId;
+            if (d.containsKey('watcher')) _partyWatcher = d['watcher'] == true;
             _notifyOn = d['on'] != false;
             _syncInviteWatch();
             if (d['mic'] == true) _native.invokeMethod('requestMic');
             // Party call lifecycle: keep it alive in the background + bubble.
+            // Site mute toggles re-post {party:true, muted:...} — that is a mute
+            // update, not a fresh start (partyMute used to be dead code).
             if (d['party'] == true) {
-              _partyActive = true;
-              _native.invokeMethod('partyStart', {'muted': d['muted'] == true});
-              _native.invokeMethod<bool>('canOverlay').then((can) {
-                if (can == false) _native.invokeMethod('requestOverlay');
-              }).catchError((_) {});
+              final muted = d['muted'] == true;
+              if (_partyActive) {
+                _native.invokeMethod('partyMute', muted);
+              } else {
+                _partyActive = true;
+                _native.invokeMethod('partyStart', {
+                  'muted': muted,
+                  'origin': _notifyOrigin,
+                  'partyId': _partyId,
+                  'cid': _notifyCid,
+                  'watcher': _partyWatcher,
+                  'notifyKey': _notifyKey,
+                });
+                // Opening overlay settings immediately backgrounds the new
+                // call before the mesh is up. Ask a moment later, and only
+                // if the call is still going.
+                Future.delayed(const Duration(seconds: 3), () {
+                  if (!_partyActive) return;
+                  _native.invokeMethod<bool>('canOverlay').then((can) {
+                    if (can == false && _partyActive) _native.invokeMethod('requestOverlay');
+                  }).catchError((_) {});
+                });
+              }
             } else if (d['party'] == false) {
-              _partyActive = false;
-              _native.invokeMethod('partyStop');
+              if (_partyActive) {
+                _partyActive = false;
+                _native.invokeMethod('partyStop');
+              }
             } else if (d['partyMute'] is bool) {
               _native.invokeMethod('partyMute', d['partyMute']);
             }
@@ -280,22 +338,13 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
             if (settings.hapticControls) _injectHaptics();
             if (!_firstLoadDone) {
               _firstLoadDone = true;
-              if (_pendingHash == null) {
-                final age = DateTime.now().millisecondsSinceEpoch -
-                    settings.lastGameAt;
-                if (settings.lastGameHash.startsWith('#/play/') &&
-                    age > 0 &&
-                    age < 15 * 60 * 1000) {
-                  _pendingHash = settings.lastGameHash;
-                }
+              if (_launchInviteChecked && _pendingInviteUrl == null) {
+                _restoreLastGameIfNeeded();
+                _applyPendingHash();
               }
-              _applyPendingHash();
             }
-            if (_pendingInviteUrl != null) {
-              final u = _pendingInviteUrl!;
-              _pendingInviteUrl = null;
-              try { _controller.loadRequest(Uri.parse(u)); } catch (_) {}
-            }
+            if (_launchInviteChecked) _openPendingInvite();
+            _reclaimPartyEngine();
             _romImport.onPageReady();
           },
           onUrlChange: (change) => _onUrlChange(change.url ?? ''),
@@ -633,7 +682,9 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
           onError: (Object e, StackTrace s) => logEvent("netplay resume signal failed: $e"),
         );
       }
-      if (_pendingUpdatePath != null && !_updateBusy) _resumePendingUpdate();
+      if (_updateNeedsPermission && _pendingUpdatePath != null && !_updateBusy) {
+        _resumePendingUpdate();
+      }
       if (!_playing && !_updateBusy) {
         // Re-check after returning from Settings or the package installer so
         // an intermediate release cannot leave a stale update banner.
@@ -714,6 +765,36 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     } else {
       _pendingHash = hash;
     }
+  }
+
+  Future<void> _takeLaunchInvite() async {
+    try {
+      final url = await _native.invokeMethod<String>('consumeJoinUrl');
+      if (url != null && url.isNotEmpty) _pendingInviteUrl = url;
+    } catch (_) {}
+    _launchInviteChecked = true;
+    if (_pendingInviteUrl != null) _pendingHash = null;
+    if (!_firstLoadDone || !mounted) return;
+    if (_pendingInviteUrl == null) _restoreLastGameIfNeeded();
+    _applyPendingHash();
+    _openPendingInvite();
+  }
+
+  void _restoreLastGameIfNeeded() {
+    if (_pendingHash != null || _pendingInviteUrl != null) return;
+    final age = DateTime.now().millisecondsSinceEpoch - settings.lastGameAt;
+    if (settings.lastGameHash.startsWith('#/play/') &&
+        age > 0 &&
+        age < 15 * 60 * 1000) {
+      _pendingHash = settings.lastGameHash;
+    }
+  }
+
+  void _openPendingInvite() {
+    final u = _pendingInviteUrl;
+    if (u == null) return;
+    _pendingInviteUrl = null;
+    try { _controller.loadRequest(Uri.parse(u)); } catch (_) {}
   }
 
   void _applyPendingHash() {
@@ -855,10 +936,12 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
       await sink.close();
       _pendingUpdatePath = file.path;
 
-      // Trigger the native installer
+      // Trigger the native installer. "ok" = PackageInstaller session committed;
+      // "fallback_ok" = FileProvider ACTION_VIEW launched (still a real install path).
       final status = await _native.invokeMethod<String>('installApk', file.path);
-      
+
       if (status == 'needPermission') {
+        _updateNeedsPermission = true;
         if (mounted) {
           setState(() {
             _updateBusy = false;
@@ -868,33 +951,22 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
         return;
       }
 
-      if (status != 'ok') throw (status ?? 'install failed');
+      if (status != 'ok' && status != 'fallback_ok') {
+        throw (status ?? 'install failed');
+      }
+      _updateNeedsPermission = false;
 
-      // --- POST-INSTALL VERIFICATION ---
-      // If the installer hangs/stops, the app version won't change.
-      // We wait a few seconds for the user to interact with the installer, 
-      // then check if the app succeeded in upgrading.
+      // Keep _pendingUpdatePath so resume-after-permission / retry still has the APK.
+      // PackageInfo.version cannot observe a successful install: on success the
+      // process is replaced, and while the confirmation UI is open the old
+      // version is still current. Clearing the path here made cancels unrecoverable.
       if (mounted) {
-        setState(() => _updateProgress = 1.0);
-        // Give the OS time to launch the installer and for the user to tap "Install"
-        await Future.delayed(const Duration(seconds: 5));
-        
-        final currentVer = (await PackageInfo.fromPlatform()).version;
-        // If the version we just tried to install is still the "current" one after 5s,
-        // it means the installation didn't trigger or was cancelled.
-        if (currentVer == _updateVersion) {
-          // We don't throw an error yet, as the user might just be mid-install.
-          // But we reset the busy state so they can try again.
-          setState(() {
-            _updateBusy = false;
-            _updateError = "Installer launched. If the app didn't update, please check your system settings.";
-          });
-        } else {
-          // Success! The app version changed. 
-          // Note: The app will actually restart, so this state update is mostly for logging.
-          _pendingUpdatePath = null;
-          if (mounted) setState(() => _updateBusy = false);
-        }
+        setState(() {
+          _updateProgress = 1.0;
+          _updateBusy = false;
+          _updateError =
+              'Installer opened — tap Update. If nothing happens, tap Install again.';
+        });
       }
     } catch (e) {
       logEvent('update install failed: $e');
@@ -914,7 +986,11 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     if (path == null) return;
     try {
       final status = await _native.invokeMethod<String>("installApk", path);
-      if (status == "ok") { _pendingUpdatePath = null; return; }
+      // Keep the APK until the process is replaced by a successful install.
+      if (status == "ok" || status == "fallback_ok") {
+        _updateNeedsPermission = false;
+        return;
+      }
       if (status == "needPermission") return;
       throw status ?? "install failed";
     } catch (e) {

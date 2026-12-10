@@ -31,6 +31,7 @@ import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.LinkedHashSet
 import java.util.Locale
 
 class MainActivity : FlutterActivity() {
@@ -43,7 +44,8 @@ class MainActivity : FlutterActivity() {
     // poll /play/invites here and post a notification that deep-links back in.
     private val inviteHandler = Handler(Looper.getMainLooper())
     private var inviteRunnable: Runnable? = null
-    private var lastInviteId: String? = null
+    private val notifiedInvites = LinkedHashSet<String>()
+    private var pendingJoinUrl: String? = null
     private val INVITE_CHANNEL = "retroverse_invites"
     // Two independent call sites can both invoke "requestMic" close together:
     // the WebView's own onPlatformPermissionRequest (fired by getUserMedia)
@@ -59,6 +61,7 @@ class MainActivity : FlutterActivity() {
     // of only the most recently stored one.
     private val pendingMicResults = mutableListOf<MethodChannel.Result>()
     private val MIC_REQ = 4711
+    private val NOTIFY_REQ = 4712
     private val ACTION_PACKAGE_INSTALL_STATUS = "com.shadowswords.shadowswords.PACKAGE_INSTALL_STATUS"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -92,6 +95,11 @@ class MainActivity : FlutterActivity() {
                     val i = Intent(this, PartyService::class.java).apply {
                         action = PartyService.ACTION_START
                         putExtra(PartyService.EXTRA_MUTED, muted)
+                        putExtra(PartyService.EXTRA_ORIGIN, m?.get("origin") as? String)
+                        putExtra(PartyService.EXTRA_PARTY, m?.get("partyId") as? String)
+                        putExtra(PartyService.EXTRA_CID, m?.get("cid") as? String)
+                        putExtra(PartyService.EXTRA_WATCHER, m?.get("watcher") as? Boolean ?: false)
+                        putExtra(PartyService.EXTRA_KEY, m?.get("notifyKey") as? String)
                     }
                     try {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
@@ -105,6 +113,7 @@ class MainActivity : FlutterActivity() {
                     startService(
                         Intent(this, PartyService::class.java)
                             .setAction(PartyService.ACTION_STOP)
+                            .putExtra(PartyService.EXTRA_FROM_PAGE, true)
                     )
                     result.success(true)
                 }
@@ -148,10 +157,21 @@ class MainActivity : FlutterActivity() {
                     val m = call.arguments as? Map<*, *>
                     val cid = m?.get("cid") as? String
                     val origin = m?.get("origin") as? String
+                    val key = m?.get("notifyKey") as? String ?: ""
                     if (cid.isNullOrBlank() || origin.isNullOrBlank()) result.success(false)
-                    else { startInviteWatch(cid, origin); result.success(true) }
+                    else { startInviteWatch(cid, origin, key); result.success(true) }
+                }
+                "consumePartyEngine" -> result.success(PartyService.engineSnapshot())
+                "partyEngineRelease" -> {
+                    PartyService.releaseEngine()
+                    result.success(true)
                 }
                 "stopInviteWatch" -> { stopInviteWatch(); result.success(true) }
+                "consumeJoinUrl" -> {
+                    val url = pendingJoinUrl
+                    pendingJoinUrl = null
+                    result.success(url)
+                }
                 "requestMic" -> {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
                         checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
@@ -184,13 +204,12 @@ class MainActivity : FlutterActivity() {
             }
         }
         // Tapping an invite notification when the app was killed delivers the
-        // join URL as the launch intent, not through onNewIntent. Forward it
-        // once the channel exists so cold starts can join too.
+        // join URL as the launch intent. Posting it on the next loop turn
+        // races Dart's setMethodCallHandler and the message is dropped.
+        // Hold it until Dart calls consumeJoinUrl.
         intent?.getStringExtra("joinUrl")?.let { url ->
             intent.removeExtra("joinUrl")
-            Handler(Looper.getMainLooper()).post {
-                channel?.invokeMethod("openInvite", url)
-            }
+            if (url.isNotBlank()) pendingJoinUrl = url
         }
     }
 
@@ -199,6 +218,19 @@ class MainActivity : FlutterActivity() {
         PartyService.actionSink = null
         InstallStatusReceiver.statusSink = null
         stopService(Intent(this, MusicService::class.java))
+        // Swiping the app away destroys the activity WebView. If a party is
+        // live, hand the call to the service's own page instead of hanging up.
+        val handoff = PartyService.partyLive && !PartyService.savedParty.isNullOrBlank()
+        if (handoff) {
+            val i = Intent(this, PartyService::class.java).setAction(PartyService.ACTION_ENGINE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+        } else {
+            stopService(
+                Intent(this, PartyService::class.java)
+                    .setAction(PartyService.ACTION_STOP)
+                    .putExtra(PartyService.EXTRA_FROM_PAGE, true)
+            )
+        }
         stopInviteWatch()
         channel = null
         super.onDestroy()
@@ -208,7 +240,11 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra("joinUrl")?.let { url ->
-            Handler(Looper.getMainLooper()).post { channel?.invokeMethod("openInvite", url) }
+            intent.removeExtra("joinUrl")
+            if (url.isBlank()) return@let
+            val ch = channel
+            if (ch == null) pendingJoinUrl = url
+            else Handler(Looper.getMainLooper()).post { ch.invokeMethod("openInvite", url) }
         }
     }
 
@@ -221,8 +257,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun startInviteWatch(cid: String, origin: String) {
+    private fun ensureNotifyPermission() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQ)
+        }
+    }
+
+    private fun startInviteWatch(cid: String, origin: String, notifyKey: String) {
         stopInviteWatch()
+        ensureNotifyPermission()
         val base = origin.trimEnd('/')
         val r = object : Runnable {
             override fun run() {
@@ -231,25 +275,29 @@ class MainActivity : FlutterActivity() {
                         val u = URL("$base/play/invites?cid=" + URLEncoder.encode(cid, "UTF-8"))
                         val c = (u.openConnection() as HttpURLConnection).apply {
                             connectTimeout = 8000; readTimeout = 8000; requestMethod = "GET"
+                            if (notifyKey.isNotBlank()) setRequestProperty("x-ssw-notify", notifyKey)
                         }
                         val body = c.inputStream.bufferedReader().use { it.readText() }
                         val arr = JSONObject(body).optJSONArray("invites")
                         if (arr != null && arr.length() > 0) {
-                            val inv = arr.getJSONObject(0)
-                            val id = inv.optString("id")
-                            if (id.isNotEmpty() && id != lastInviteId) {
-                                lastInviteId = id
+                            val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
+                            for (i in 0 until arr.length()) {
+                                val inv = arr.getJSONObject(i)
+                                val id = inv.optString("id")
+                                if (id.isEmpty() || !notifiedInvites.add(id)) continue
+                                while (notifiedInvites.size > 50) notifiedInvites.remove(notifiedInvites.first())
                                 val from = inv.optString("fromName", "Someone")
                                 val game = inv.optString("name", "a game")
                                 val room = inv.optString("room")
                                 val sys = inv.optString("sys")
                                 val file = inv.optString("file")
+                                val party = inv.optString("party")
                                 // Encode each segment: ROM names contain spaces,
                                 // brackets and sometimes sub-directories.
-                                val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
                                 val filePath = file.split("/").joinToString("/") { enc(it) }
+                                val partyQ = if (party.isNotEmpty()) "&party=" + enc(party) else ""
                                 val join = if (room.isNotEmpty())
-                                    "$base/?join=" + enc(room) + "#/play/" + enc(sys) + "/" + filePath
+                                    "$base/?join=" + enc(room) + partyQ + "#/play/" + enc(sys) + "/" + filePath
                                 else "$base/"
                                 inviteHandler.post { postInviteNotification(from, game, join) }
                             }

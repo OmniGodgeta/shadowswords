@@ -1,4 +1,37 @@
 
+## Party leave, cold-start invites, updater resume (local, still v1.6.17)
+
+- **Party leave no longer loops.** `partyStop` is marked from-page, so the
+  service does not tell the site to leave again. A second `{party:false}`
+  while the call is already down is ignored. A null sticky restart stops
+  itself instead of crashing without `startForeground`.
+- **Swipe-away keeps the call.** `partyStart` stores the party id, cid, and
+  origin. If the activity is destroyed while that call is live, the service
+  loads `/?partyEngine=` in its own WebView (same cid, so it is the same
+  seat). Reopening the app calls `consumePartyEngine`, the page rejoins, then
+  `partyEngineRelease` drops only that hidden page. Invite polls send
+  `x-ssw-notify`. A call with no party id still ends when the activity dies.
+- **Invite taps survive a cold start.** The join URL is held until Dart calls
+  `consumeJoinUrl`, and last-game restore waits so it does not replace the
+  invite. Every pending invite is notified, not only the oldest, and the
+  link keeps the party id. `POST_NOTIFICATIONS` is requested when the watch
+  starts (Android 13+).
+- **Updater:** the installer reopens on resume only after `needPermission`.
+  `fallback_ok` still counts as the installer opening, and the APK path is
+  kept for a manual retry.
+
+## Updater retry + party mute (2026-11-19, v1.6.17)
+
+- **Updater:** after launching the installer, keep the downloaded APK
+  (`_pendingUpdatePath`). The old post-install check compared `PackageInfo`
+  to the *new* tag and cleared the path on a false "success", so a cancel
+  could not retry. Also accept Kotlin's `fallback_ok` (FileProvider path)
+  instead of showing `Update failed: fallback_ok`.
+- **Party mute:** the site re-posts `{party:true, muted}` on mute toggles;
+  the app now calls `partyMute` when already in a call (was always
+  `partyStart`). `PartyService` refreshes the bubble emoji on START too.
+- `pubspec.yaml` → `1.6.17+26`. Not published yet — build/release when asked.
+
 ## Streamed consoles follow the phone, and leaving quits the game (2026-10-03, v1.6.16)
 
 - **Rotation:** Play → a streamed console (PS2/GC/Wii/Xbox/Wii U/3DS/Switch)
