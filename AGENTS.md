@@ -1,4 +1,13 @@
 
+## Streamed consoles quit when the app leaves (1.6.18)
+
+Leaving a Selkies page, backing out of it, or sending the app to the
+background posts `POST /stream/stop` with the system id for that port
+(8722 ps2, 8723 gc, 8724 xbox, 8725 wiiu, 8727 n3ds, 8731 switch). Wii
+uses the GameCube port, and that one stop quits the shared Dolphin
+container. The site also quits when its stream tab closes. Needs this
+APK on the phone; the server change is in gamelib 3.39.
+
 ## Party leave, cold-start invites, updater resume (local, still v1.6.17)
 
 - **Party leave no longer loops.** `partyStop` is marked from-page, so the

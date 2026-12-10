@@ -115,7 +115,16 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   // their own port. They are not an EJS #/play route, so they must not use
   // the landscape lock — the phone's own rotation has to change the stream.
   bool _streaming = false;
+  String? _streamSys;
   static const Set<int> _streamPorts = {8722, 8723, 8724, 8725, 8727, 8731};
+  static const Map<int, String> _streamSysForPort = {
+    8722: 'ps2',
+    8723: 'gc',
+    8724: 'xbox',
+    8725: 'wiiu',
+    8727: 'n3ds',
+    8731: 'switch',
+  };
   DateTime? _lastBackPress;
   String? _updateVersion;
   bool _updateDismissed = false;
@@ -614,9 +623,32 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     return _streamPorts.contains(uri.port);
   }
 
+  // Selkies' websocket can stay open after the phone leaves, so the server's
+  // viewer count never hits zero and the emulator keeps the GPU. Tell the
+  // server directly. Wii shares the GameCube container, and port 8723 maps
+  // to that container either way.
+  Future<void> _stopHostStream(String sys) async {
+    try {
+      final uri = Uri.parse(settings.siteUrl).replace(path: '/stream/stop');
+      await http
+          .post(uri, headers: {'content-type': 'application/json'}, body: jsonEncode({'sys': sys}))
+          .timeout(const Duration(seconds: 4));
+    } catch (e) {
+      logEvent('stream stop failed: $e');
+    }
+  }
+
   void _onUrlChange(String url) {
     final playing = _playingRe.hasMatch(url);
     final streaming = _isStreamUrl(url);
+    final nextSys = streaming ? _streamSysForPort[Uri.tryParse(url)?.port ?? 0] : null;
+    if (_streamSys != null && nextSys == null) {
+      final leaving = _streamSys!;
+      _streamSys = null;
+      _stopHostStream(leaving);
+    } else {
+      _streamSys = nextSys;
+    }
     if (playing) {
       final hash = Uri.tryParse(url)?.fragment;
       if (hash != null && hash.isNotEmpty) settings.rememberGame('#$hash');
@@ -691,9 +723,13 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
         _checkForUpdate();
       }
       if (_playing || _streaming || settings.keepScreenOnAlways) WakelockPlus.enable();
-    } else if (state == AppLifecycleState.paused) {
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
       _backgrounded = true;
       _syncInviteWatch();
+      final sys = _streamSys;
+      if (sys != null) _stopHostStream(sys);
       if (_playing) {
         _controller.runJavaScript('window.__sswBackgroundNetplay?.()').then(
           (_) {},
@@ -1057,6 +1093,8 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    final sys = _streamSys;
+    if (sys != null) _stopHostStream(sys);
     WidgetsBinding.instance.removeObserver(this);
     _healthProbeTimer?.cancel();
     _linkSub?.cancel();
