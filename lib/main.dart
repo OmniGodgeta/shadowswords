@@ -116,14 +116,17 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   // the landscape lock — the phone's own rotation has to change the stream.
   bool _streaming = false;
   String? _streamSys;
-  static const Set<int> _streamPorts = {8722, 8723, 8724, 8725, 8727, 8731};
+  static const Set<int> _streamPorts = {8722, 8723, 8724, 8725, 8726, 8727, 8731, 8734, 8735};
   static const Map<int, String> _streamSysForPort = {
     8722: 'ps2',
     8723: 'gc',
     8724: 'xbox',
     8725: 'wiiu',
+    8726: 'dreamcast',
     8727: 'n3ds',
     8731: 'switch',
+    8734: 'xbox360',
+    8735: 'ps3',
   };
   DateTime? _lastBackPress;
   String? _updateVersion;
@@ -134,7 +137,8 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   String? _pendingUpdatePath;
   String? _pendingHash; // from a shortcut / deep link, applied once ready
   bool _firstLoadDone = false;
-  bool _showIntro = !settings.seenIntro;
+  bool _showSting = true;
+  bool _showIntro = false;
   Timer? _healthProbeTimer;
   bool _probeLastHealthy = true;
 
@@ -1156,8 +1160,10 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
         );
       },
       child: Scaffold(
-        backgroundColor: const Color(0xFF0B0B0F),
-        body: SafeArea(
+        backgroundColor: const Color(0xFF0C0B09),
+        body: Stack(
+          children: [
+            SafeArea(
           top: !_playing && !_streaming,
           bottom: !_playing && !_streaming,
           child: Column(
@@ -1208,6 +1214,18 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
               ),
             ],
           ),
+        ),
+            if (_showSting)
+              Positioned.fill(
+                child: _BootSting(onDone: () {
+                  if (!_showSting) return;
+                  setState(() {
+                    _showSting = false;
+                    _showIntro = !settings.seenIntro;
+                  });
+                }),
+              ),
+          ],
         ),
       ),
     );
@@ -1383,6 +1401,85 @@ class _ErrorView extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BootSting extends StatefulWidget {
+  const _BootSting({required this.onDone});
+
+  final VoidCallback onDone;
+
+  @override
+  State<_BootSting> createState() => _BootStingState();
+}
+
+class _BootStingState extends State<_BootSting> with SingleTickerProviderStateMixin {
+  late final AnimationController _clock;
+  late final CurvedAnimation _title;
+  late final CurvedAnimation _line;
+  Timer? _bye;
+  var _closed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))..forward();
+    _title = CurvedAnimation(parent: _clock, curve: const Interval(0.08, 0.45, curve: Curves.easeOut));
+    _line = CurvedAnimation(parent: _clock, curve: const Interval(0.38, 0.72, curve: Curves.easeOut));
+    _bye = Timer(const Duration(milliseconds: 3000), _finish);
+  }
+
+  void _finish() {
+    if (_closed) return;
+    _closed = true;
+    widget.onDone();
+  }
+
+  @override
+  void dispose() {
+    _bye?.cancel();
+    _title.dispose();
+    _line.dispose();
+    _clock.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: _finish,
+      behavior: HitTestBehavior.opaque,
+      child: ColoredBox(
+        color: const Color(0xFF0C0B09),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              FadeTransition(
+                opacity: _title,
+                child: const Text(
+                  'RetroVerse',
+                  style: TextStyle(
+                    fontSize: 44,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -1,
+                    color: Color(0xFFF6F1E7),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              FadeTransition(
+                opacity: _line,
+                child: const Text(
+                  'Grab a beer and play.',
+                  style: TextStyle(fontSize: 18, color: Color(0xFFE4B15A)),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
