@@ -116,7 +116,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   // the landscape lock — the phone's own rotation has to change the stream.
   bool _streaming = false;
   String? _streamSys;
-  static const Set<int> _streamPorts = {8722, 8723, 8724, 8725, 8726, 8727, 8731, 8734, 8735};
+  static const Set<int> _streamPorts = {8722, 8723, 8724, 8725, 8726, 8727, 8731, 8734, 8735, 8736};
   static const Map<int, String> _streamSysForPort = {
     8722: 'ps2',
     8723: 'gc',
@@ -127,6 +127,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     8731: 'switch',
     8734: 'xbox360',
     8735: 'ps3',
+    8736: 'bigscreen',
   };
   DateTime? _lastBackPress;
   String? _updateVersion;

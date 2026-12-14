@@ -372,3 +372,11 @@ The APK file remains in `/data/local/tmp/` (temp dir) until it is installed or t
 - Logcat integration: installer errors are currently only visible in-app. For debugging on real devices, run `adb logcat | grep -Ei 'PackageInstaller|RetroVerse|shadowswords'`
 
 All changes committed and pushed as of 2026-09-11.
+## Big Screen port in 1.6.19
+
+`lib/main.dart` recognizes 8736 as `bigscreen` for streamed rotation and
+leaving/background quit handling. The site preview is `/#/stream/bigscreen`;
+its stream runs on :8736. Published 1.6.18 did not carry this mapping.
+1.6.19 (versionCode 28) does. Physical phone and controller checks remain.
+Netplay reconnect and player-seat fixes are in the live site and do not
+need this APK.
