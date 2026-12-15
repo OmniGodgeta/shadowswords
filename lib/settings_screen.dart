@@ -88,7 +88,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _knownLabel(String url) {
     if (url == kTailnetUrl) return 'Tailnet (self-hosted)';
-    if (url == kPublicUrl) return 'Public (GitHub Pages)';
     return 'Custom';
   }
 
@@ -103,11 +102,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'Tailnet (self-hosted)',
             'Everything works; needs Tailscale + home server',
             kTailnetUrl,
-          ),
-          _urlChoice(
-            'Public (GitHub Pages)',
-            'Browsing works anywhere; ROMs need Funnel',
-            kPublicUrl,
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),

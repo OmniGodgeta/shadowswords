@@ -4,7 +4,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The two built-in site locations. A third "custom" value is any other URL the
 /// user types in.
 const String kTailnetUrl = 'https://retroverse.tail51f9d6.ts.net/';
-const String kPublicUrl = 'https://omnigodgeta.github.io/shadowswords-gamelib/';
+/// Retired GitHub Pages mirror (taken down 2026-12-15). A saved choice of it
+/// falls back to the tailnet.
+const String _retiredPublicUrl =
+    'https://omnigodgeta.github.io/shadowswords-gamelib/';
 
 /// Build-time override (`--dart-define=SITE_URL=...`), else the tailnet.
 const String _defaultSiteUrl =
@@ -18,7 +21,11 @@ class AppSettings extends ChangeNotifier {
   static Future<AppSettings> load() async =>
       AppSettings._(await SharedPreferences.getInstance());
 
-  String get siteUrl => _prefs.getString('siteUrl') ?? _defaultSiteUrl;
+  String get siteUrl {
+    final saved = _prefs.getString('siteUrl');
+    if (saved == null || saved == _retiredPublicUrl) return _defaultSiteUrl;
+    return saved;
+  }
   set siteUrl(String v) => _set('siteUrl', v.trim());
 
   bool get keepScreenOnAlways => _prefs.getBool('keepScreenOnAlways') ?? false;
