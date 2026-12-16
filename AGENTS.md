@@ -13,7 +13,7 @@
 - Emulator check: plays at full brightness. Android's one-time "Viewing full
   screen" notice dims the screen behind it on first immersive launch.
 - `pubspec.yaml` → `1.6.20+29`; release APK built, signed with cert
-  `9a70fda7…`. Not published as a GitHub release yet (ask the owner).
+  `9a70fda7…`. Published as GitHub release `v1.6.20` (2026-12-16).
 
 ## Streamed consoles quit when the app leaves (1.6.18)
 
