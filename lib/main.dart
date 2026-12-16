@@ -12,6 +12,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:quick_actions/quick_actions.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -1417,69 +1418,128 @@ class _BootSting extends StatefulWidget {
   State<_BootSting> createState() => _BootStingState();
 }
 
+// Opening sting: a 3.5 s animated RetroVerse logo video
+// (assets/intro/retroverse-intro.mp4, rendered by tool/intro/). It plays over
+// the WebView while the site loads; tap skips it. If the video can't start
+// within 2 s (codec or asset trouble) the old text fade plays instead, so
+// a launch is never stuck behind a black screen.
 class _BootStingState extends State<_BootSting> with SingleTickerProviderStateMixin {
   late final AnimationController _clock;
   late final CurvedAnimation _title;
   late final CurvedAnimation _line;
+  VideoPlayerController? _video;
+  var _videoReady = false;
+  var _fallback = false;
+  var _fading = false;
   Timer? _bye;
+  Timer? _giveUp;
   var _closed = false;
 
   @override
   void initState() {
     super.initState();
-    _clock = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600))..forward();
+    _clock = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
     _title = CurvedAnimation(parent: _clock, curve: const Interval(0.08, 0.45, curve: Curves.easeOut));
     _line = CurvedAnimation(parent: _clock, curve: const Interval(0.38, 0.72, curve: Curves.easeOut));
+    _giveUp = Timer(const Duration(milliseconds: 2000), _useFallback);
+    _startVideo();
+  }
+
+  Future<void> _startVideo() async {
+    final v = VideoPlayerController.asset('assets/intro/retroverse-intro.mp4',
+        videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+    _video = v;
+    try {
+      await v.initialize();
+      if (!mounted || _fallback || _closed) return;
+      _giveUp?.cancel();
+      await v.setVolume(0);
+      v.addListener(_onVideoTick);
+      await v.play();
+      setState(() => _videoReady = true);
+      // Safety net if the end-of-video event never arrives.
+      _bye = Timer(v.value.duration + const Duration(milliseconds: 800), _finish);
+    } catch (e) {
+      logEvent('intro video failed: $e');
+      _useFallback();
+    }
+  }
+
+  void _onVideoTick() {
+    final v = _video;
+    if (v == null || !v.value.isInitialized) return;
+    if (v.value.hasError) { _useFallback(); return; }
+    if (v.value.position >= v.value.duration - const Duration(milliseconds: 60) && !v.value.isPlaying) _finish();
+  }
+
+  void _useFallback() {
+    if (_fallback || _videoReady || _closed || !mounted) return;
+    setState(() => _fallback = true);
+    _clock.forward();
+    _bye?.cancel();
     _bye = Timer(const Duration(milliseconds: 3000), _finish);
   }
 
   void _finish() {
     if (_closed) return;
     _closed = true;
-    widget.onDone();
+    if (!mounted) { widget.onDone(); return; }
+    setState(() => _fading = true);
+    Timer(const Duration(milliseconds: 260), widget.onDone);
   }
 
   @override
   void dispose() {
     _bye?.cancel();
+    _giveUp?.cancel();
+    _video?.removeListener(_onVideoTick);
+    _video?.dispose();
     _title.dispose();
     _line.dispose();
     _clock.dispose();
     super.dispose();
   }
 
+  Widget _textSting() => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FadeTransition(
+            opacity: _title,
+            child: const Text(
+              'RetroVerse',
+              style: TextStyle(fontSize: 44, fontWeight: FontWeight.w700, letterSpacing: -1, color: Color(0xFFF6F1E7)),
+            ),
+          ),
+          const SizedBox(height: 16),
+          FadeTransition(
+            opacity: _line,
+            child: const Text('Grab a beer and play.', style: TextStyle(fontSize: 18, color: Color(0xFFE4B15A))),
+          ),
+        ],
+      );
+
   @override
   Widget build(BuildContext context) {
+    final v = _video;
     return GestureDetector(
       onTap: _finish,
       behavior: HitTestBehavior.opaque,
-      child: ColoredBox(
-        color: const Color(0xFF0C0B09),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              FadeTransition(
-                opacity: _title,
-                child: const Text(
-                  'RetroVerse',
-                  style: TextStyle(
-                    fontSize: 44,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -1,
-                    color: Color(0xFFF6F1E7),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              FadeTransition(
-                opacity: _line,
-                child: const Text(
-                  'Grab a beer and play.',
-                  style: TextStyle(fontSize: 18, color: Color(0xFFE4B15A)),
-                ),
-              ),
-            ],
+      child: AnimatedOpacity(
+        opacity: _fading ? 0 : 1,
+        duration: const Duration(milliseconds: 250),
+        child: ColoredBox(
+          color: const Color(0xFF0C0B09),
+          child: Center(
+            child: _videoReady && v != null
+                ? FittedBox(
+                    // Portrait video: fills a portrait phone, letterboxed in
+                    // the same background colour in landscape.
+                    fit: BoxFit.contain,
+                    child: SizedBox(width: v.value.size.width, height: v.value.size.height, child: VideoPlayer(v)),
+                  )
+                : _fallback
+                    ? _textSting()
+                    : const SizedBox.shrink(),
           ),
         ),
       ),

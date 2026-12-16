@@ -1,0 +1,12 @@
+import fs from "node:fs";
+const PW="/home/shadowswords/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright-core";
+const { chromium } = await import(`${PW}/index.mjs`);
+const b = await chromium.launch({ executablePath: "/usr/bin/chromium", headless: true, args: ["--allow-file-access-from-files"] });
+const p = await b.newPage({ viewport: { width: 1080, height: 1920 } });
+await p.goto("file://" + process.cwd() + "/intro.html"); await p.evaluate(() => window.ready);
+const FPS = 60, N = Math.round(3.5 * FPS);
+for (let i = 0; i < N; i++) {
+  const d = await p.evaluate((t) => draw(t), i / FPS);
+  fs.writeFileSync(`frames/f${String(i).padStart(4, "0")}.png`, Buffer.from(d.split(",")[1], "base64"));
+}
+await b.close(); console.log("frames", N);

@@ -1,4 +1,20 @@
 
+
+## Animated logo intro (2026-12-16, v1.6.20)
+- `_BootSting` now plays `assets/intro/retroverse-intro.mp4` (3.5 s, 720x1280,
+  30 fps, H.264 Main 3.1, silent) via `video_player`, tap to skip, 250 ms
+  fade out. If the video hasn't started within 2 s it falls back to the old
+  text fade. 60 fps 720x1280 was rejected by the emulator decoder ("Format
+  exceeds codec capabilities"), hence 30 fps / Main 3.1.
+- Source: `tool/intro/intro.html` (canvas animation using the site's
+  `docs/assets/img/logo.webp`) + `tool/intro/render.mjs` (Playwright frame
+  capture), then ffmpeg (command in the CHANGELOG-style note below).
+  `ffmpeg -framerate 60 -i frames/f%04d.png -vf "fps=30,scale=720:1280:flags=lanczos" -c:v libx264 -profile:v main -level 3.1 -pix_fmt yuv420p -crf 20 -preset slow -movflags +faststart retroverse-intro.mp4`
+- Emulator check: plays at full brightness. Android's one-time "Viewing full
+  screen" notice dims the screen behind it on first immersive launch.
+- `pubspec.yaml` → `1.6.20+29`; release APK built, signed with cert
+  `9a70fda7…`. Not published as a GitHub release yet (ask the owner).
+
 ## Streamed consoles quit when the app leaves (1.6.18)
 
 Leaving a Selkies page, backing out of it, or sending the app to the

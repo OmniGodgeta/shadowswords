@@ -1,0 +1,96 @@
+<!doctype html><html><body style="margin:0;background:#0c0b09">
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+const W = 1080, H = 1920, BG = "#0c0b09";
+const c = document.getElementById("c"), g = c.getContext("2d");
+const logo = new Image(); logo.src = "logo.webp";
+const off = document.createElement("canvas"); off.width = W; off.height = H; const o = off.getContext("2d");
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const embers = Array.from({ length: 90 }, () => ({ x: rnd() * W, y0: H * (0.45 + rnd() * 0.35), sp: 120 + rnd() * 260, r: 1.5 + rnd() * 3.5, ph: rnd() * 6.28, t0: 0.5 + rnd() * 1.6, hue: 30 + rnd() * 20 }));
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = (t) => 1 - Math.pow(1 - clamp(t), 3);
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+window.draw = (t) => {           // t in seconds, 0..3.5
+  g.globalCompositeOperation = "source-over"; g.filter = "none"; g.globalAlpha = 1;
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  const cy = H * 0.47;
+  // warm backdrop glow
+  const glowA = 0.55 * ease(seg(t, 0.35, 1.4)) * (0.9 + 0.1 * Math.sin(t * 5));
+  const rg = g.createRadialGradient(W / 2, cy, 10, W / 2, cy, 760);
+  rg.addColorStop(0, `rgba(228,140,60,${0.35 * glowA})`); rg.addColorStop(0.45, `rgba(160,80,30,${0.16 * glowA})`); rg.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = rg; g.fillRect(0, 0, W, H);
+  // CRT power-on line
+  const lp = seg(t, 0.0, 0.45), lf = 1 - seg(t, 0.45, 0.8);
+  if (lf > 0) {
+    const lw = W * ease(lp), lh = 3 + 30 * seg(t, 0.35, 0.6);
+    g.globalAlpha = lf * (t < 0.3 && Math.floor(t * 40) % 3 === 0 ? 0.5 : 1);
+    const lg = g.createLinearGradient(W / 2 - lw / 2, 0, W / 2 + lw / 2, 0);
+    lg.addColorStop(0, "rgba(255,190,90,0)"); lg.addColorStop(0.5, "rgba(255,236,190,1)"); lg.addColorStop(1, "rgba(255,190,90,0)");
+    g.fillStyle = lg; g.shadowColor = "rgba(255,170,70,.9)"; g.shadowBlur = 40;
+    g.fillRect(W / 2 - lw / 2, cy - lh / 2, lw, lh); g.shadowBlur = 0; g.globalAlpha = 1;
+  }
+  // embers rising
+  for (const e of embers) {
+    const k = t - e.t0; if (k < 0) continue;
+    const y = e.y0 - k * e.sp, x = e.x + Math.sin(e.ph + k * 2.2) * 26;
+    const a = clamp(k * 2) * clamp(1 - k / 2.2) * 0.85;
+    if (a <= 0) continue;
+    g.fillStyle = `hsla(${e.hue},95%,62%,${a})`; g.shadowColor = `hsla(${e.hue},100%,55%,${a})`; g.shadowBlur = 14;
+    g.beginPath(); g.arc(x, y, e.r, 0, 6.283); g.fill();
+  }
+  g.shadowBlur = 0;
+  // logo: scale/blur in, chromatic split settles
+  const lr = ease(seg(t, 0.45, 1.35));
+  if (lr > 0) {
+    const lwid = 940 * (1.18 - 0.18 * lr), lhgt = lwid * logo.height / logo.width;
+    const lx = W / 2 - lwid / 2, ly = cy - lhgt / 2;
+    const split = (1 - lr) * 22;
+    if (split > 0.5) {
+      g.globalCompositeOperation = "lighter"; g.globalAlpha = 0.35 * (1 - lr);
+      g.filter = "blur(2px) hue-rotate(-40deg)"; g.drawImage(logo, lx - split, ly, lwid, lhgt);
+      g.filter = "blur(2px) hue-rotate(160deg)"; g.drawImage(logo, lx + split, ly, lwid, lhgt);
+      g.globalCompositeOperation = "source-over";
+    }
+    g.globalAlpha = lr; g.filter = `blur(${(1 - lr) * 14}px) drop-shadow(0 0 ${18 + 22 * glowA}px rgba(228,177,90,.55))`;
+    g.drawImage(logo, lx, ly, lwid, lhgt);
+    g.filter = "none"; g.globalAlpha = 1;
+    // shine sweep clipped to the logo
+    const sp = seg(t, 1.45, 2.25);
+    if (sp > 0 && sp < 1) {
+      o.clearRect(0, 0, W, H); o.globalCompositeOperation = "source-over"; o.drawImage(logo, lx, ly, lwid, lhgt);
+      o.globalCompositeOperation = "source-in";
+      const sx = lx - 300 + (lwid + 600) * ease(sp);
+      const sg = o.createLinearGradient(sx - 140, ly, sx + 140, ly + lhgt);
+      sg.addColorStop(0, "rgba(255,255,255,0)"); sg.addColorStop(0.5, "rgba(255,250,230,.85)"); sg.addColorStop(1, "rgba(255,255,255,0)");
+      o.fillStyle = sg; o.fillRect(0, 0, W, H);
+      g.globalCompositeOperation = "lighter"; g.drawImage(off, 0, 0); g.globalCompositeOperation = "source-over";
+    }
+    // rule under the logo
+    const rp = ease(seg(t, 1.6, 2.3));
+    if (rp > 0) {
+      const rw = 420 * rp, ry = ly + lhgt + 70;
+      const rl = g.createLinearGradient(W / 2 - rw / 2, 0, W / 2 + rw / 2, 0);
+      rl.addColorStop(0, "rgba(228,177,90,0)"); rl.addColorStop(0.5, "rgba(240,190,100,.95)"); rl.addColorStop(1, "rgba(228,177,90,0)");
+      g.fillStyle = rl; g.fillRect(W / 2 - rw / 2, ry, rw, 3);
+      // tagline
+      const tp = ease(seg(t, 2.0, 2.8));
+      g.globalAlpha = tp; g.fillStyle = "#e4b15a"; g.textAlign = "center"; g.textBaseline = "top";
+      g.font = "600 50px 'DejaVu Sans', sans-serif";
+      if ("letterSpacing" in g) g.letterSpacing = `${4 + 8 * (1 - tp)}px`;
+      g.fillText("Grab a beer and play.", W / 2, ry + 44);
+      g.globalAlpha = 1; if ("letterSpacing" in g) g.letterSpacing = "0px";
+    }
+  }
+  // subtle scanlines + vignette
+  g.globalAlpha = 0.10; g.fillStyle = "#000";
+  for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 2);
+  g.globalAlpha = 1;
+  const vg = g.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.75);
+  vg.addColorStop(0, "rgba(12,11,9,0)"); vg.addColorStop(1, "rgba(12,11,9,1)");
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  // fade out the last 0.35 s to the app's background
+  const fo = seg(t, 3.15, 3.5); if (fo > 0) { g.globalAlpha = fo; g.fillStyle = BG; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  return c.toDataURL("image/png");
+};
+window.ready = new Promise((r) => { logo.onload = r; });
+</script></body></html>
