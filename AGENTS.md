@@ -16,8 +16,8 @@
 controller *fallback* keys (Generic.kcm B/Y→BACK, A/X/Start→DPAD_CENTER)
 while Dart reports a game or stream (`setPadKeysForGame`; browser play,
 stream URL, or a `#/stream/` hash). Phone test: a pad button closed every
-stream. Release APK built and signed (`9a70fda7…`); **not published** —
-needs the owner's OK, then a phone retest.
+stream. Release APK signed (`9a70fda7…`),
+published as GitHub release `v1.6.21` (2026-12-17, owner OK); phone retest pending.
 
 - `pubspec.yaml` → `1.6.20+29`; release APK built, signed with cert
   `9a70fda7…`. Published as GitHub release `v1.6.20` (2026-12-16).
