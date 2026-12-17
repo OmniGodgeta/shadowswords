@@ -12,6 +12,13 @@
   `ffmpeg -framerate 60 -i frames/f%04d.png -vf "fps=30,scale=720:1280:flags=lanczos" -c:v libx264 -profile:v main -level 3.1 -pix_fmt yuv420p -crf 20 -preset slow -movflags +faststart retroverse-intro.mp4`
 - Emulator check: plays at full brightness. Android's one-time "Viewing full
   screen" notice dims the screen behind it on first immersive launch.
+- `pubspec.yaml` → `1.6.21+30` (2026-12-17): `MainActivity.dispatchKeyEvent` drops
+controller *fallback* keys (Generic.kcm B/Y→BACK, A/X/Start→DPAD_CENTER)
+while Dart reports a game or stream (`setPadKeysForGame`; browser play,
+stream URL, or a `#/stream/` hash). Phone test: a pad button closed every
+stream. Release APK built and signed (`9a70fda7…`); **not published** —
+needs the owner's OK, then a phone retest.
+
 - `pubspec.yaml` → `1.6.20+29`; release APK built, signed with cert
   `9a70fda7…`. Published as GitHub release `v1.6.20` (2026-12-16).
 

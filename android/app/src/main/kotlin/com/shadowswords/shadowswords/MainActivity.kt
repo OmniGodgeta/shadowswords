@@ -17,6 +17,8 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.PixelCopy
 import androidx.core.app.NotificationCompat
 import androidx.core.content.FileProvider
@@ -129,6 +131,10 @@ class MainActivity : FlutterActivity() {
                 "canOverlay" -> result.success(
                     Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
                 )
+                "setPadKeysForGame" -> {
+                    padFallbackBlocked = call.arguments as? Boolean ?: false
+                    result.success(true)
+                }
                 "backgroundApp" -> {
                     // Used while a party call is live so back doesn't kill the call.
                     moveTaskToBack(true)
@@ -211,6 +217,23 @@ class MainActivity : FlutterActivity() {
             intent.removeExtra("joinUrl")
             if (url.isNotBlank()) pendingJoinUrl = url
         }
+    }
+
+    // Android turns a controller button the page did not consume into a
+    // fallback key (Generic.kcm: B/Y -> BACK, A/X/Start -> DPAD_CENTER, Select
+    // -> MENU). In a game or stream that closed the stream or clicked its ✕
+    // (phone test 2026-12-17). The game still reads the real button through
+    // the Gamepad API; only the converted copy is dropped, and only while
+    // Dart says a game or stream is open. The phone's own Back is not a
+    // fallback, so it keeps working.
+    @Volatile private var padFallbackBlocked = false
+    private fun isPadSource(source: Int): Boolean =
+        (source and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
+            (source and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (padFallbackBlocked && (event.flags and KeyEvent.FLAG_FALLBACK) != 0 && isPadSource(event.source)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {

@@ -663,7 +663,15 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     }
     _setPlaying(playing);
     _setStreaming(streaming);
+    // A party stream plays in a frame over #/stream/<sys>, so the URL alone
+    // marks it; the same goes for the console page around it.
+    final inGame = playing || streaming || (Uri.tryParse(url)?.fragment.startsWith('/stream/') ?? false);
+    if (inGame != _padKeysForGame) {
+      _padKeysForGame = inGame;
+      _native.invokeMethod('setPadKeysForGame', inGame).catchError((_) => null);
+    }
   }
+  bool _padKeysForGame = false;
 
   void _setPlaying(bool playing) {
     if (playing == _playing) return;
