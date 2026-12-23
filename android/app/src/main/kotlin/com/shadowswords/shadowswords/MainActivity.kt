@@ -44,12 +44,7 @@ class MainActivity : FlutterActivity() {
     // The WebView is throttled while the app is backgrounded, so it can miss
     // invites. While backgrounded (Dart tells us via start/stopInviteWatch) we
     // poll /play/invites here and post a notification that deep-links back in.
-    private val inviteHandler = Handler(Looper.getMainLooper())
-    private var inviteRunnable: Runnable? = null
-    private val notifiedInvites = LinkedHashSet<String>()
     private var pendingJoinUrl: String? = null
-    private val INVITE_CHANNEL = "retroverse_invites"
-    private val NIGHT_CHANNEL = "retroverse_nights"
     // Two independent call sites can both invoke "requestMic" close together:
     // the WebView's own onPlatformPermissionRequest (fired by getUserMedia)
     // and a fire-and-forget SSNotify{mic:true} ping the site sends to nudge
@@ -297,125 +292,11 @@ class MainActivity : FlutterActivity() {
 
     private fun startInviteWatch(cid: String, origin: String, notifyKey: String,
                                  auth: String = "", invites: Boolean = true, nights: Boolean = true) {
-        stopInviteWatch()
         ensureNotifyPermission()
-        val base = origin.trimEnd('/')
-        val r = object : Runnable {
-            override fun run() {
-                Thread {
-                    try {
-                        val u = URL("$base/play/invites?cid=" + URLEncoder.encode(cid, "UTF-8"))
-                        val c = (u.openConnection() as HttpURLConnection).apply {
-                            connectTimeout = 8000; readTimeout = 8000; requestMethod = "GET"
-                            if (notifyKey.isNotBlank()) setRequestProperty("x-ssw-notify", notifyKey)
-                            // RV-24: the account, so game-night reminders come back too.
-                            if (auth.isNotBlank()) setRequestProperty("x-ssw-auth", auth)
-                        }
-                        val body = c.inputStream.bufferedReader().use { it.readText() }
-                        val json = JSONObject(body)
-                        // RV-24: "your game night starts soon", once per night.
-                        val rem = if (nights) json.optJSONArray("reminders") else null
-                        if (rem != null) for (i in 0 until rem.length()) {
-                            val n = rem.getJSONObject(i)
-                            val id = "night:" + n.optString("id")
-                            if (n.optString("id").isEmpty() || !notifiedInvites.add(id)) continue
-                            val mins = ((n.optLong("at") - System.currentTimeMillis()) / 60000).toInt()
-                            val whenTxt = if (mins > 0) "starts in $mins min" else "is starting now"
-                            val title = n.optString("name", "Game night")
-                            val host = n.optString("host", "")
-                            inviteHandler.post { postNightNotification(title, whenTxt, host, "$base/#/") }
-                        }
-                        val arr = if (invites) json.optJSONArray("invites") else null
-                        if (arr != null && arr.length() > 0) {
-                            val enc = { s: String -> URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
-                            for (i in 0 until arr.length()) {
-                                val inv = arr.getJSONObject(i)
-                                val id = inv.optString("id")
-                                if (id.isEmpty() || !notifiedInvites.add(id)) continue
-                                while (notifiedInvites.size > 50) notifiedInvites.remove(notifiedInvites.first())
-                                val from = inv.optString("fromName", "Someone")
-                                val game = inv.optString("name", "a game")
-                                val room = inv.optString("room")
-                                val sys = inv.optString("sys")
-                                val file = inv.optString("file")
-                                val party = inv.optString("party")
-                                // Encode each segment: ROM names contain spaces,
-                                // brackets and sometimes sub-directories.
-                                val filePath = file.split("/").joinToString("/") { enc(it) }
-                                val partyQ = if (party.isNotEmpty()) "&party=" + enc(party) else ""
-                                val join = if (room.isNotEmpty())
-                                    "$base/?join=" + enc(room) + partyQ + "#/play/" + enc(sys) + "/" + filePath
-                                else "$base/"
-                                inviteHandler.post { postInviteNotification(from, game, join) }
-                            }
-                        }
-                    } catch (_: Exception) { /* offline or no invites */ }
-                }.start()
-                inviteHandler.postDelayed(this, 25000)
-            }
-        }
-        inviteRunnable = r
-        inviteHandler.postDelayed(r, 1500)
+        InviteWatchService.start(this, cid, origin, notifyKey, auth, invites, nights)
     }
 
-    private fun stopInviteWatch() {
-        inviteRunnable?.let { inviteHandler.removeCallbacks(it) }
-        inviteRunnable = null
-    }
-
-    private fun postNightNotification(game: String, whenTxt: String, host: String, url: String) {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                nm.getNotificationChannel(NIGHT_CHANNEL) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(NIGHT_CHANNEL, "Game night reminders", NotificationManager.IMPORTANCE_HIGH)
-                )
-            }
-            val intent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-                putExtra("joinUrl", url)
-            }
-            val pi = PendingIntent.getActivity(this, (game + whenTxt).hashCode(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val n = NotificationCompat.Builder(this, NIGHT_CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
-                .setContentTitle("Game night $whenTxt")
-                .setContentText(if (host.isNotEmpty()) "$game with $host" else game)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pi)
-                .build()
-            nm.notify(("night" + game).hashCode(), n)
-        } catch (_: Exception) { /* notifications not permitted */ }
-    }
-
-    private fun postInviteNotification(from: String, game: String, joinUrl: String) {
-        try {
-            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                nm.getNotificationChannel(INVITE_CHANNEL) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(INVITE_CHANNEL, "Netplay invites", NotificationManager.IMPORTANCE_HIGH)
-                )
-            }
-            val intent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NEW_TASK
-                putExtra("joinUrl", joinUrl)
-            }
-            val pi = PendingIntent.getActivity(this, joinUrl.hashCode(), intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val n = NotificationCompat.Builder(this, INVITE_CHANNEL)
-                .setSmallIcon(android.R.drawable.ic_media_play)
-                .setContentTitle("$from invited you")
-                .setContentText("Tap to play $game together")
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pi)
-                .build()
-            nm.notify(joinUrl.hashCode(), n)
-        } catch (_: Exception) { /* notifications not permitted */ }
-    }
+    private fun stopInviteWatch() { InviteWatchService.stop(this) }
 
     private fun takeScreenshot(result: MethodChannel.Result) {
         val window = window ?: run { result.success(null); return }

@@ -1,5 +1,20 @@
 
 
+## Background notifications survive Samsung freezing (2026-12-23, v1.6.23, RELEASED)
+- On the S24 Ultra, One UI froze the backgrounded app ~10 s after HOME
+  (logcat "freezing <pid> com.shadowswords.shadowswords"), so the activity's
+  Handler poll ran once and never again: no invite or night notifications.
+- Now `InviteWatchService` (foreground, `specialUse`, channel
+  `retroverse_watch`, IMPORTANCE_MIN "Listening for invites") polls every
+  20 s while the app is in the background; started/stopped by the existing
+  `startInviteWatch`/`stopInviteWatch` calls, stops on task removal. Android
+  17 allowed the start on leaving the screen ("Background started FGS:
+  Allowed"). Both Notification switches off = no service, no notification.
+- Phone-tested with the live "test" account on the PC (headless browser):
+  invite notification in 16 s, tap joined Contra Force as P2 (33-40 ms), the
+  phone's buttons reached the host (inputsApplied 0 -> 101); game night
+  reminder in 18 s (night cancelled after). Opening plays muted on vibrate.
+
 ## Start/stop from the phone, game night reminders (2026-12-23, v1.6.22, RELEASED)
 - `lib/starter.dart` talks to `retroverse-starter` on the PC
   (`https://<site host>:8719`, tailscale serve -> 127.0.0.1:8719; NOT 8712,
