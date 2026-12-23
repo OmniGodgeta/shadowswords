@@ -1,6 +1,25 @@
 
 
-## Intro styles + sound (2026-12-23, 1.6.22+31, NOT released, RV-19)
+## Start/stop from the phone, game night reminders (2026-12-23, v1.6.22, RELEASED)
+- `lib/starter.dart` talks to `retroverse-starter` on the PC
+  (`https://<site host>:8719`, tailscale serve -> 127.0.0.1:8719; NOT 8712,
+  that is netplay). `GET /status`, owner-token `POST /start|/stop`
+  (`x-ssw-auth`). The site sends `auth` + `owner` in its `SSNotify` message;
+  the app keeps the owner token as `settings.starterToken`.
+- Settings -> "RetroVerse on the PC" (Start/Stop, "Stop anyway" when someone
+  plays) and "Notifications" (Invites, Game night reminders).
+- With RetroVerse off, tailscale serve answers 502. `onHttpError` now shows
+  our error screen ("RetroVerse isn't running" + Start) instead of Android's
+  raw page; `_httpErrorAt` stops the following page start from clearing it.
+  `_checkPcOff()` on launch/resume shows a "RetroVerse is off" bar with Start
+  when the site still renders from cache.
+- MainActivity background watch sends `x-ssw-auth`; `/play/invites` returns
+  `reminders` (nights 15 min ahead) -> channel `retroverse_nights`.
+- Phone-tested on the S24 Ultra: stop and start from Settings, from the bar
+  and from the error screen; release cert `9a70fda7…` installs over 1.6.21.
+  Night reminder checked on the sandbox server (invited/declined/not invited).
+
+## Intro styles + sound (2026-12-23, released in v1.6.22, RV-19)
 - Opening moved to `lib/intro.dart` (`BootSting`, `introStyles`,
   `previewIntro`). Two styles: **Ember** (`retroverse-intro.mp4`, the
   original animation) and **Pixel** (`retroverse-intro-pixel.mp4`,
@@ -14,7 +33,7 @@
 - Encode: same as below plus `-i <style>.wav -c:a aac -b:a 112k -ac 2 -shortest`.
   Emulator check: both styles play (swiftshader decoder stutters), Preview
   returns to Settings, saved style used on a cold launch. Sound not checked
-  (emulator ran with -no-audio). Waiting on owner OK to release.
+  (emulator ran with -no-audio). Released in v1.6.22.
 
 ## Animated logo intro (2026-12-16, v1.6.20)
 - `_BootSting` now plays `assets/intro/retroverse-intro.mp4` (3.5 s, 720x1280,

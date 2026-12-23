@@ -38,6 +38,18 @@ class AppSettings extends ChangeNotifier {
   bool get hapticControls => _prefs.getBool('hapticControls') ?? true;
   set hapticControls(bool v) => _set('hapticControls', v);
 
+  // RV-28: the owner's RetroVerse sign-in, handed over by the site when the
+  // owner is signed in, for the Start/Stop RetroVerse buttons (the PC's
+  // starter checks it is the owner). Empty until then.
+  String get starterToken => _prefs.getString('starterToken') ?? '';
+  set starterToken(String v) => _set('starterToken', v.trim());
+
+  // RV-24: background notification kinds.
+  bool get notifyInvites => _prefs.getBool('notifyInvites') ?? true;
+  set notifyInvites(bool v) => _set('notifyInvites', v);
+  bool get notifyNights => _prefs.getBool('notifyNights') ?? true;
+  set notifyNights(bool v) => _set('notifyNights', v);
+
   bool get wolEnabled => _prefs.getBool('wolEnabled') ?? false;
   set wolEnabled(bool v) => _set('wolEnabled', v);
 

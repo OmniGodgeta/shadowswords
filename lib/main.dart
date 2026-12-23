@@ -23,6 +23,7 @@ import 'log.dart';
 import 'rom_import.dart';
 import 'settings.dart';
 import 'settings_screen.dart';
+import 'starter.dart';
 import 'wol.dart';
 
 /// Default library location; the live value comes from [AppSettings.siteUrl].
@@ -111,6 +112,8 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   bool _loading = true;
   bool _hasError = false;
   ReachFailure? _reachFailure;
+  DateTime? _httpErrorAt;
+  bool get _httpErrorJustNow => _httpErrorAt != null && DateTime.now().difference(_httpErrorAt!) < const Duration(seconds: 3);
   bool _playing = false;
   // Streamed consoles (Selkies) load in this WebView on the same host, on
   // their own port. They are not an EJS #/play route, so they must not use
@@ -148,6 +151,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   String? _notifyCid;
   String? _notifyOrigin;
   String? _notifyKey;
+  String? _notifyAuth;
   String? _partyId;
   bool _partyWatcher = false;
   bool _notifyOn = true;
@@ -182,8 +186,41 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  // RV-28: the site works offline from its cache, so an "off" PC doesn't
+  // always show the error screen. Ask the PC's starter instead and offer Start.
+  DateTime? _pcCheckedAt;
+  Future<void> _checkPcOff() async {
+    if (settings.starterToken.isEmpty || _playing || _streaming) return;
+    final now = DateTime.now();
+    if (_pcCheckedAt != null && now.difference(_pcCheckedAt!) < const Duration(seconds: 20)) return;
+    _pcCheckedAt = now;
+    final up = await starterSiteUp(settings);
+    if (up != false || !mounted || _hasError) return;   // the error screen has its own Start
+    messengerKey.currentState
+      ?..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        content: const Text('RetroVerse is off on the PC'),
+        duration: const Duration(minutes: 2),
+        action: SnackBarAction(
+          label: 'Start',
+          onPressed: () async {
+            messengerKey.currentState?.showSnackBar(const SnackBar(content: Text('Starting RetroVerse on the PC…'), duration: Duration(minutes: 3)));
+            final r = await starterAction(settings, 'start');
+            messengerKey.currentState
+              ?..clearSnackBars()
+              ..showSnackBar(SnackBar(content: Text(r.message)));
+            if (r.ok) {
+              await Future.delayed(const Duration(seconds: 3));
+              await _reload();
+            }
+          },
+        ),
+      ));
+  }
+
   void _syncInviteWatch() {
-    final want = _backgrounded && _notifyOn &&
+    final want = _backgrounded && (_notifyOn || settings.notifyNights) &&
+        (settings.notifyInvites || settings.notifyNights) &&
         (_notifyCid?.isNotEmpty ?? false) && (_notifyOrigin?.isNotEmpty ?? false);
     if (want == _inviteWatchRunning) return;
     _inviteWatchRunning = want;
@@ -192,6 +229,9 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
         'cid': _notifyCid,
         'origin': _notifyOrigin,
         'notifyKey': _notifyKey,
+        'auth': _notifyAuth ?? '',
+        'invites': settings.notifyInvites && _notifyOn,
+        'nights': settings.notifyNights,
       });
     } else {
       _native.invokeMethod('stopInviteWatch');
@@ -211,6 +251,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     _initHomeWidget();
     _checkForUpdate();
     _takeLaunchInvite();
+    _checkPcOff();
     _romImport = RomImport(
       runJs: (js) async {
         if (!_firstLoadDone) return false;
@@ -293,6 +334,11 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
             final partyId = (d['partyId'] as String?)?.trim();
             if (partyId != null && partyId.isNotEmpty) _partyId = partyId;
             if (d.containsKey('watcher')) _partyWatcher = d['watcher'] == true;
+            // RV-24: sign-in for game-night reminders. RV-28: the owner's
+            // token powers Start/Stop RetroVerse when the site is off.
+            final auth = (d['auth'] as String?)?.trim();
+            _notifyAuth = (auth != null && auth.isNotEmpty) ? auth : null;
+            if (d['owner'] == true && _notifyAuth != null) settings.starterToken = _notifyAuth!;
             _notifyOn = d['on'] != false;
             _syncInviteWatch();
             if (d['mic'] == true) _native.invokeMethod('requestMic');
@@ -339,12 +385,14 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
           onProgress: (p) => setState(() => _progress = p),
           onPageStarted: (_) => setState(() {
             _loading = true;
-            _hasError = false;
+            // Android loads its own error page right after an HTTP error;
+            // don't let that clear the error we just showed.
+            if (!_httpErrorJustNow) _hasError = false;
           }),
           onPageFinished: (_) {
             setState(() {
               _loading = false;
-              _reachFailure = null;
+              if (!_httpErrorJustNow) _reachFailure = null;
             });
             _patchExternalLinks();
             _injectMediaBridge();
@@ -370,6 +418,24 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
               return NavigationDecision.prevent;
             }
             return NavigationDecision.navigate;
+          },
+          // RV-28: with RetroVerse off, tailscale serve answers the page
+          // itself with 502. That isn't a network error, so it used to show
+          // Android's raw "Web page not available" page instead of ours.
+          onHttpError: (error) {
+            final code = error.response?.statusCode ?? 0;
+            final req = error.request?.uri;
+            final mainPage = req != null && req.host == _siteHost && (req.path == '/' || req.path.isEmpty || req.path == '/player.html');
+            if (code >= 500 && mainPage) {
+              _httpErrorAt = DateTime.now();
+              logEvent('page answered $code');
+              setState(() {
+                _hasError = true;
+                _loading = false;
+                _reachFailure = ReachFailure.serverError;
+              });
+              _checkPcOff();
+            }
           },
           onWebResourceError: (error) {
             if (error.isForMainFrame ?? true) {
@@ -720,6 +786,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _checkPcOff();
       _backgrounded = false;
       _syncInviteWatch();
       if (_playing) {
@@ -1203,6 +1270,10 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
                             onSettings: _openSettings,
                             onOpenTailscale: () =>
                                 _openExternal('com.tailscale.ipn://'),
+                            starter: StartRetroVerseButton(settings: settings, onStarted: () async {
+                              messengerKey.currentState?.clearSnackBars();
+                              await _reload();
+                            }),
                           )
                         : Listener(
                             onPointerDown: _onPointerDown,
@@ -1347,12 +1418,14 @@ class _ErrorView extends StatelessWidget {
     required this.onRetry,
     required this.onSettings,
     required this.onOpenTailscale,
+    this.starter,
   });
 
   final ReachFailure? failure;
   final Future<void> Function() onRetry;
   final VoidCallback onSettings;
   final VoidCallback onOpenTailscale;
+  final Widget? starter;
 
   @override
   Widget build(BuildContext context) {
@@ -1387,6 +1460,11 @@ class _ErrorView extends StatelessWidget {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 20),
+            // RV-28: RetroVerse is off at boot; the owner can start it here.
+            if (starter != null && failure != ReachFailure.offline && failure != ReachFailure.noInternet) ...[
+              starter!,
+              const SizedBox(height: 12),
+            ],
             Wrap(
               spacing: 8,
               runSpacing: 8,

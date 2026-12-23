@@ -24,7 +24,7 @@ extension ReachFailureText on ReachFailure {
         ReachFailure.offline => 'No connection',
         ReachFailure.noInternet => "Can't reach the internet",
         ReachFailure.serverUnreachable => "Can't reach the home server",
-        ReachFailure.serverError => 'The home server had a problem',
+        ReachFailure.serverError => "RetroVerse isn't running",
       };
 
   String get detail => switch (this) {
@@ -37,8 +37,8 @@ extension ReachFailureText on ReachFailure {
           'Connect Tailscale on this phone and make sure the home PC is awake. '
               "It'll retry on its own once it's reachable.",
         ReachFailure.serverError =>
-          'The server answered but something went wrong on its side. '
-              'Give it a minute and retry.',
+          'The PC answered, but RetroVerse is off or still starting. '
+              'Give it a minute and retry, or start it from here if you are the owner.',
       };
 }
 

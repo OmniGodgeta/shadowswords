@@ -5,6 +5,7 @@ import 'ejs_cache.dart';
 import 'intro.dart';
 import 'report_screen.dart';
 import 'settings.dart';
+import 'starter.dart';
 import 'wol.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -165,6 +166,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: const Text('Haptic feedback on touch controls'),
             value: s.hapticControls,
             onChanged: (v) => setState(() => s.hapticControls = v),
+          ),
+
+          _section('RetroVerse on the PC'),
+          StarterSettingsTile(settings: s),
+
+          _section('Notifications'),
+          SwitchListTile(
+            title: const Text('Invites'),
+            subtitle: const Text('When a friend invites you to play or to a party, while the app is in the background'),
+            value: s.notifyInvites,
+            onChanged: (v) => setState(() => s.notifyInvites = v),
+          ),
+          SwitchListTile(
+            title: const Text('Game night reminders'),
+            subtitle: const Text('15 minutes before a game night you are in'),
+            value: s.notifyNights,
+            onChanged: (v) => setState(() => s.notifyNights = v),
           ),
 
           _section('Wake the home server'),
