@@ -1,0 +1,104 @@
+<!doctype html><html><body style="margin:0;background:#0c0b09">
+<canvas id="c" width="1080" height="1920"></canvas>
+<script>
+// "Pixel" intro style: the logo resolves out of chunky pixels, locks in
+// with a flash and a burst of square sparks, then the tagline types in.
+// Timing matches tool/intro/sound.py (pixel cues).
+const W = 1080, H = 1920, BG = "#0c0b09";
+const c = document.getElementById("c"), g = c.getContext("2d");
+const logo = new Image(); logo.src = "logo.webp";
+const small = document.createElement("canvas"), s = small.getContext("2d");
+let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const sparks = Array.from({ length: 70 }, () => ({ a: rnd() * 6.283, v: 380 + rnd() * 900, sz: 6 + Math.floor(rnd() * 4) * 6, hue: 25 + rnd() * 25, life: 0.5 + rnd() * 0.6 }));
+const clamp = (v, a = 0, b = 1) => Math.max(a, Math.min(b, v));
+const ease = (t) => 1 - Math.pow(1 - clamp(t), 3);
+const seg = (t, a, b) => clamp((t - a) / (b - a));
+// Mosaic steps (block size), one every 85 ms from 0.25 s; the last is sharp.
+const STEPS = [120, 80, 60, 40, 30, 20, 14, 10, 6, 3, 1];
+const STEP0 = 0.25, STEPDT = 0.085, LOCK = STEP0 + STEPDT * (STEPS.length - 1); // 1.10 s
+const TAG = "Grab a beer and play.", TYPE0 = 1.75, TYPEDT = 0.045;
+window.draw = (t) => {
+  g.globalCompositeOperation = "source-over"; g.filter = "none"; g.globalAlpha = 1; g.imageSmoothingEnabled = true;
+  g.fillStyle = BG; g.fillRect(0, 0, W, H);
+  const cy = H * 0.47;
+  const lwid = 900, lhgt = lwid * logo.height / logo.width, lx = W / 2 - lwid / 2, ly = cy - lhgt / 2;
+  // faint pixel grid that fades in, then away once the logo locks
+  const gridA = 0.10 * seg(t, 0.0, 0.25) * (1 - seg(t, LOCK, LOCK + 0.5));
+  if (gridA > 0) {
+    g.globalAlpha = gridA; g.fillStyle = "#e4b15a";
+    for (let x = W / 2 % 40; x < W; x += 40) g.fillRect(x, 0, 1, H);
+    for (let y = cy % 40; y < H; y += 40) g.fillRect(0, y, W, 1);
+    g.globalAlpha = 1;
+  }
+  // a single bright pixel at the centre before the mosaic starts
+  if (t < STEP0 + 0.02) {
+    const p = ease(seg(t, 0.03, STEP0)), sz = 8 + 40 * p;
+    g.fillStyle = "#ffe8b8"; g.shadowColor = "rgba(255,170,70,.9)"; g.shadowBlur = 40;
+    g.fillRect(W / 2 - sz / 2, cy - sz / 2, sz, sz); g.shadowBlur = 0;
+  }
+  // backdrop glow after lock
+  const glow = ease(seg(t, LOCK - 0.1, LOCK + 0.6));
+  if (glow > 0) {
+    const rg = g.createRadialGradient(W / 2, cy, 10, W / 2, cy, 760);
+    rg.addColorStop(0, `rgba(228,140,60,${0.22 * glow})`); rg.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = rg; g.fillRect(0, 0, W, H);
+  }
+  if (t >= STEP0) {
+    const i = Math.min(STEPS.length - 1, Math.floor((t - STEP0) / STEPDT));
+    const bs = STEPS[i];
+    const bump = 1 + 0.05 * Math.sin(Math.PI * seg(t, LOCK, LOCK + 0.22));
+    const w = lwid * bump, h = lhgt * bump, x = W / 2 - w / 2, y = cy - h / 2;
+    if (bs > 1) {
+      small.width = Math.max(1, Math.round(w / bs)); small.height = Math.max(1, Math.round(h / bs));
+      s.clearRect(0, 0, small.width, small.height); s.drawImage(logo, 0, 0, small.width, small.height);
+      g.imageSmoothingEnabled = false; g.globalAlpha = 0.35 + 0.65 * (i / (STEPS.length - 1));
+      g.drawImage(small, x, y, w, h); g.imageSmoothingEnabled = true; g.globalAlpha = 1;
+    } else {
+      g.filter = `drop-shadow(0 0 ${14 + 26 * (1 - seg(t, LOCK, LOCK + 0.8))}px rgba(228,177,90,.6))`;
+      g.drawImage(logo, x, y, w, h); g.filter = "none";
+    }
+    // scan band moving down while resolving
+    const sb = seg(t, STEP0, LOCK);
+    if (sb > 0 && sb < 1) {
+      const by = ly - 120 + (lhgt + 240) * sb;
+      const bg = g.createLinearGradient(0, by - 40, 0, by + 40);
+      bg.addColorStop(0, "rgba(255,220,160,0)"); bg.addColorStop(0.5, "rgba(255,220,160,.22)"); bg.addColorStop(1, "rgba(255,220,160,0)");
+      g.fillStyle = bg; g.fillRect(0, by - 40, W, 80);
+    }
+  }
+  // lock flash
+  const fl = 1 - seg(t, LOCK, LOCK + 0.25);
+  if (t >= LOCK && fl > 0) { g.globalAlpha = 0.35 * fl; g.fillStyle = "#fff3dc"; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  // square sparks bursting from the logo
+  for (const p of sparks) {
+    const k = t - LOCK; if (k < 0 || k > p.life) continue;
+    const d = p.v * k * (1 - k / (2 * p.life));
+    const px = W / 2 + Math.cos(p.a) * (lwid * 0.35 + d), py = cy + Math.sin(p.a) * (lhgt * 0.4 + d * 0.8);
+    const a = 1 - k / p.life;
+    g.fillStyle = `hsla(${p.hue},100%,65%,${a})`;
+    const sz = Math.round(p.sz * (1 - 0.5 * k / p.life) / 6) * 6;
+    g.fillRect(Math.round(px / 6) * 6, Math.round(py / 6) * 6, sz, sz);
+  }
+  // tagline typed in with a block cursor
+  if (t >= TYPE0 - 0.25) {
+    const n = clamp(Math.floor((t - TYPE0) / TYPEDT) + 1, 0, TAG.length);
+    const ty = ly + lhgt + 110;
+    g.font = "600 50px 'DejaVu Sans Mono', monospace"; g.textBaseline = "top"; g.textAlign = "left";
+    const full = g.measureText(TAG).width, tx = W / 2 - full / 2;
+    g.fillStyle = "#e4b15a"; g.fillText(TAG.slice(0, n), tx, ty);
+    const cx = tx + g.measureText(TAG.slice(0, n)).width + 6;
+    const done = n >= TAG.length;
+    if (!done || Math.floor((t - TYPE0) * 3.2) % 2 === 0) { g.fillStyle = "#f6f1e7"; g.fillRect(cx, ty + 2, 26, 50); }
+  }
+  // scanlines + vignette (shared look with the ember style)
+  g.globalAlpha = 0.10; g.fillStyle = "#000";
+  for (let y = 0; y < H; y += 4) g.fillRect(0, y, W, 2);
+  g.globalAlpha = 1;
+  const vg = g.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, H * 0.75);
+  vg.addColorStop(0, "rgba(12,11,9,0)"); vg.addColorStop(1, "rgba(12,11,9,1)");
+  g.fillStyle = vg; g.fillRect(0, 0, W, H);
+  const fo = seg(t, 3.15, 3.5); if (fo > 0) { g.globalAlpha = fo; g.fillStyle = BG; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
+  return c.toDataURL("image/png");
+};
+window.ready = new Promise((r) => { logo.onload = r; });
+</script></body></html>

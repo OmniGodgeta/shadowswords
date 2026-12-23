@@ -50,6 +50,14 @@ class AppSettings extends ChangeNotifier {
   set wolBroadcast(String v) =>
       _set('wolBroadcast', v.trim().isEmpty ? '255.255.255.255' : v.trim());
 
+  /// Opening animation style: 'ember' or 'pixel' (lib/intro.dart).
+  String get introStyle => _prefs.getString('introStyle') ?? 'ember';
+  set introStyle(String v) => _set('introStyle', v);
+
+  /// Short sound with the opening (media volume; never on silent/vibrate).
+  bool get introSound => _prefs.getBool('introSound') ?? true;
+  set introSound(bool v) => _set('introSound', v);
+
   bool get seenIntro => _prefs.getBool('seenIntro') ?? false;
   set seenIntro(bool v) => _set('seenIntro', v);
 

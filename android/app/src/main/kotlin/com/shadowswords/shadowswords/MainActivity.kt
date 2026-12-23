@@ -75,6 +75,10 @@ class MainActivity : FlutterActivity() {
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "screenshot" -> takeScreenshot(result)
+                "ringerNormal" -> {
+                    val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                    result.success(am?.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL)
+                }
                 "updateMusic" -> {
                     val i = Intent(this, MusicService::class.java).apply {
                         action = MusicService.ACTION_UPDATE

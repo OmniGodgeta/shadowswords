@@ -1,5 +1,21 @@
 
 
+## Intro styles + sound (2026-12-23, 1.6.22+31, NOT released, RV-19)
+- Opening moved to `lib/intro.dart` (`BootSting`, `introStyles`,
+  `previewIntro`). Two styles: **Ember** (`retroverse-intro.mp4`, the
+  original animation) and **Pixel** (`retroverse-intro-pixel.mp4`,
+  `tool/intro/intro-pixel.html`: mosaic resolves, lock flash + square
+  sparks, typed tagline). Both now carry an original synthesized sound
+  (`tool/intro/sound.py ember|pixel out.wav`, ~-3 dBFS peak, AAC 112k).
+- Settings → Opening: style picker, Preview, "Sound with the opening"
+  (default on). Volume 1 only when that is on AND the ringer is normal
+  (native `ringerNormal`, AudioManager.ringerMode; unknown -> silent);
+  media volume applies. `mixWithOthers` kept.
+- Encode: same as below plus `-i <style>.wav -c:a aac -b:a 112k -ac 2 -shortest`.
+  Emulator check: both styles play (swiftshader decoder stutters), Preview
+  returns to Settings, saved style used on a cold launch. Sound not checked
+  (emulator ran with -no-audio). Waiting on owner OK to release.
+
 ## Animated logo intro (2026-12-16, v1.6.20)
 - `_BootSting` now plays `assets/intro/retroverse-intro.mp4` (3.5 s, 720x1280,
   30 fps, H.264 Main 3.1, silent) via `video_player`, tap to skip, 250 ms

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import 'ejs_cache.dart';
+import 'intro.dart';
 import 'report_screen.dart';
 import 'settings.dart';
 import 'wol.dart';
@@ -115,6 +116,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
               keyboardType: TextInputType.url,
               onSubmitted: _setUrl,
             ),
+          ),
+
+          _section('Opening'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: SegmentedButton<String>(
+              segments: [
+                for (final e in introStyles.entries)
+                  ButtonSegment(value: e.key, label: Text(e.value.label)),
+              ],
+              selected: {introStyles.containsKey(s.introStyle) ? s.introStyle : 'ember'},
+              onSelectionChanged: (v) => setState(() => s.introStyle = v.first),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: TextButton.icon(
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Preview'),
+                onPressed: () => previewIntro(context, s, s.introStyle),
+              ),
+            ),
+          ),
+          SwitchListTile(
+            title: const Text('Sound with the opening'),
+            subtitle: const Text('Uses media volume. Stays quiet when the phone is on silent or vibrate.'),
+            value: s.introSound,
+            onChanged: (v) => setState(() => s.introSound = v),
           ),
 
           _section('Playing'),
