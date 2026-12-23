@@ -456,6 +456,9 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     // is requested separately (SSNotify "mic" → requestMic).
     try {
       final platform = _controller.platform;
+      // Off in releases; `--dart-define=RV_WEBDEBUG=true` for a test build
+      // that chrome://inspect (or adb + DevTools protocol) can attach to.
+      if (const bool.fromEnvironment('RV_WEBDEBUG')) AndroidWebViewController.enableDebugging(true);
       if (platform is AndroidWebViewController) {
         // Android WebView defaults to requiring a user gesture before any
         // <video> element may play — true even for muted, autoplay-attribute
