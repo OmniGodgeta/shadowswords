@@ -345,6 +345,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          const SizedBox(height: 4),
+          Center(
+            child: Text(
+              // CC BY-NC-SA 4.0 credit for the opening voice (tool/intro/voice.sh).
+              'Opening voice: Piper "Ryan", RyanSpeech dataset (CC BY-NC-SA 4.0)',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.labelSmall,
+            ),
+          ),
           const SizedBox(height: 24),
         ],
       ),

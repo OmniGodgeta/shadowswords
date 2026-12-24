@@ -1,3 +1,14 @@
+## Opening voice "Grab a beer, and play." (2026-12-24, v1.6.24)
+- Owner asked for a deep male voice saying the line at startup. Both intro
+  videos (`assets/intro/*.mp4`) now carry it from 1.3 s to ~3.2 s over the
+  sting (sting at 55%). Made with Piper `en_US-ryan-high` (downloaded with
+  the owner's OK to `~/.local/share/piper/voices/`), pitched down ~14%.
+  Recipe + credit in `tool/intro/voice.sh`; the voice is
+  `tool/intro/voice-grab-a-beer.wav`. RyanSpeech is CC BY-NC-SA 4.0: keep
+  the app free / never sell it with this voice. Re-renders of the intro must
+  run `voice.sh` after muxing the sting, or the voice is lost.
+- Plays only with the existing rules: intro sound on, ringer not silent.
+
 
 
 ## Background notifications survive Samsung freezing (2026-12-23, v1.6.23, RELEASED)
