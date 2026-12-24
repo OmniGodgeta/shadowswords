@@ -397,6 +397,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
             _patchExternalLinks();
             _injectMediaBridge();
             _injectEjsBase();
+            if (!_showSting) _tellIntroDone();
             if (settings.offlineEmulator) _fetchCoreList();
             if (settings.hapticControls) _injectHaptics();
             if (!_firstLoadDone) {
@@ -656,6 +657,13 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   }
 
   // --- offline emulator: point the site at the app's local EJS cache -----
+
+  // The opening is over: the page may now start sound (the Home game preview
+  // waits for this, so its audio never plays under the opening voice).
+  void _tellIntroDone() {
+    _controller.runJavaScript(
+        'window.__sswIntroDone = true; window.dispatchEvent(new Event("ssw-intro-done"));').catchError((_) {});
+  }
 
   void _injectEjsBase() {
     final base = settings.offlineEmulator ? _ejs.baseUrl : null;
@@ -1307,6 +1315,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
                     _showSting = false;
                     _showIntro = !settings.seenIntro;
                   });
+                  _tellIntroDone();
                 }),
               ),
           ],

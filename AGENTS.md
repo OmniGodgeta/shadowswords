@@ -1,3 +1,10 @@
+## Preview sound waits for the opening (2026-12-24, v1.6.25)
+- When the opening (BootSting) finishes, and on every page load after it,
+  the app runs `window.__sswIntroDone = true` + `ssw-intro-done` event
+  (`_tellIntroDone`). Site 3.199 keeps the Home preview clip silent until
+  then (7 s fallback for older apps), so game audio never plays under the
+  "Grab a beer, and play." voice.
+
 ## Opening voice "Grab a beer, and play." (2026-12-24, v1.6.24)
 - Owner asked for a deep male voice saying the line at startup. Both intro
   videos (`assets/intro/*.mp4`) now carry it from 1.3 s to ~3.2 s over the
