@@ -9,10 +9,11 @@ import 'settings.dart';
 
 const MethodChannel _native = MethodChannel('shadowswords/native');
 
-/// Opening styles: asset video (rendered by tool/intro/) and its label.
-const introStyles = <String, ({String asset, String label})>{
-  'ember': (asset: 'assets/intro/retroverse-intro.mp4', label: 'Ember'),
-  'pixel': (asset: 'assets/intro/retroverse-intro-pixel.mp4', label: 'Pixel'),
+/// Opening styles: asset video (rendered by tool/intro/), the same sound as
+/// audio only (played by the text fallback), and its label.
+const introStyles = <String, ({String asset, String audio, String label})>{
+  'ember': (asset: 'assets/intro/retroverse-intro.mp4', audio: 'assets/intro/retroverse-intro.m4a', label: 'Ember'),
+  'pixel': (asset: 'assets/intro/retroverse-intro-pixel.mp4', audio: 'assets/intro/retroverse-intro-pixel.m4a', label: 'Pixel'),
 };
 
 /// The phone's ringer is on normal (not silent or vibrate). Unknown -> false,
@@ -42,13 +43,17 @@ class BootSting extends StatefulWidget {
 // sound (assets/intro/*.mp4, rendered by tool/intro/). It plays over the
 // WebView while the site loads; tap skips it. Sound plays only when the
 // setting is on and the ringer is normal; it uses the media volume. If the
-// video can't start within 2 s (codec or asset trouble) the old text fade
-// plays instead, so a launch is never stuck behind a black screen.
+// video can't start within 3.5 s (codec or asset trouble, a slow first launch
+// after an update) the old text fade plays instead, with the same sound and
+// voice (v1.6.26: it used to be silent), so a launch is never stuck behind a
+// black screen.
 class _BootStingState extends State<BootSting> with SingleTickerProviderStateMixin {
   late final AnimationController _clock;
   late final CurvedAnimation _title;
   late final CurvedAnimation _line;
   VideoPlayerController? _video;
+  VideoPlayerController? _audio;   // fallback's sound
+  late final Future<bool> _sound;
   var _videoReady = false;
   var _fallback = false;
   var _fading = false;
@@ -62,7 +67,8 @@ class _BootStingState extends State<BootSting> with SingleTickerProviderStateMix
     _clock = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
     _title = CurvedAnimation(parent: _clock, curve: const Interval(0.08, 0.45, curve: Curves.easeOut));
     _line = CurvedAnimation(parent: _clock, curve: const Interval(0.38, 0.72, curve: Curves.easeOut));
-    _giveUp = Timer(const Duration(milliseconds: 2000), _useFallback);
+    _sound = widget.settings.introSound ? _ringerNormal() : Future.value(false);
+    _giveUp = Timer(const Duration(milliseconds: 3500), _useFallback);
     _startVideo();
   }
 
@@ -72,11 +78,12 @@ class _BootStingState extends State<BootSting> with SingleTickerProviderStateMix
         videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
     _video = v;
     try {
-      final sound = widget.settings.introSound ? _ringerNormal() : Future.value(false);
       await v.initialize();
       if (!mounted || _fallback || _closed) return;
       _giveUp?.cancel();
-      await v.setVolume(await sound ? 1 : 0);
+      final on = await _sound;
+      logEvent('intro: video, sound ${on ? "on" : "off (setting off or ringer silent/vibrate)"}');
+      await v.setVolume(on ? 1 : 0);
       v.addListener(_onVideoTick);
       await v.play();
       setState(() => _videoReady = true);
@@ -100,13 +107,32 @@ class _BootStingState extends State<BootSting> with SingleTickerProviderStateMix
     setState(() => _fallback = true);
     _clock.forward();
     _bye?.cancel();
-    _bye = Timer(const Duration(milliseconds: 3000), _finish);
+    _bye = Timer(const Duration(milliseconds: 3500), _finish);
+    _playFallbackSound();
+  }
+
+  Future<void> _playFallbackSound() async {
+    final on = await _sound;
+    logEvent('intro: text fallback, sound ${on ? "on" : "off"}');
+    if (!on || _closed || !mounted) return;
+    final style = introStyles[widget.style ?? widget.settings.introStyle] ?? introStyles['ember']!;
+    final a = VideoPlayerController.asset(style.audio, videoPlayerOptions: VideoPlayerOptions(mixWithOthers: true));
+    _audio = a;
+    try {
+      await a.initialize();
+      if (_closed || !mounted) return;
+      await a.setVolume(1);
+      await a.play();
+    } catch (e) {
+      logEvent('intro fallback sound failed: $e');
+    }
   }
 
   void _finish() {
     if (_closed) return;
     _closed = true;
     _video?.pause();
+    _audio?.pause();
     if (!mounted) { widget.onDone(); return; }
     setState(() => _fading = true);
     Timer(const Duration(milliseconds: 260), widget.onDone);
@@ -118,6 +144,7 @@ class _BootStingState extends State<BootSting> with SingleTickerProviderStateMix
     _giveUp?.cancel();
     _video?.removeListener(_onVideoTick);
     _video?.dispose();
+    _audio?.dispose();
     _title.dispose();
     _line.dispose();
     _clock.dispose();

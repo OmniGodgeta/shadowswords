@@ -53,6 +53,26 @@ def note(n):  # MIDI note -> Hz
     return 440.0 * 2 ** ((n - 69) / 12)
 
 
+def impact(L, R, at, riser_from=None, gain=1.0):
+    """Logo landing hit (v1.6.26, owner: "sound fx when the logo appears"):
+    an optional rising noise whoosh into `at`, then a deep pitch-dropping boom,
+    a short bright crack and a stereo shimmer tail."""
+    if riser_from is not None:
+        span = max(0.05, at - riser_from)
+        rise = np.clip((t - riser_from) / span, 0, 1) ** 2.2 * (t < at)
+        w = lowpass(rng.standard_normal(N), 2500) * rise * 0.30 * gain
+        L += w; R += np.roll(w, 180)
+    dt_ = np.clip(t - at, 0, None)
+    boom = np.sin(2 * np.pi * np.cumsum(38 + 70 * np.exp(-dt_ * 18)) / SR) * env(at, 0.004, 0.05, 0.9) * 0.42 * gain
+    L += boom; R += boom
+    crack = lowpass(rng.standard_normal(N), 6000) * env(at, 0.001, 0.01, 0.12) * 0.30 * gain
+    L += crack; R += np.roll(crack, 90)
+    for i, n in enumerate((81, 88, 93)):
+        b = (tone(note(n)) + 0.3 * tone(note(n) * 2.01)) * env(at + 0.02 * i, 0.003, 0.0, 0.7) * 0.05 * gain
+        pan = (0.25, 0.75, 0.5)[i]
+        L += b * (1 - pan); R += b * pan
+
+
 def ember():
     L = np.zeros(N); R = np.zeros(N)
     # CRT power-on: low hum rising in pitch with the line (0-0.45 s)
@@ -72,6 +92,7 @@ def ember():
         b = (tone(note(n)) + 0.4 * tone(note(n) * 2.76)) * env(st, 0.005, 0.0, 0.9) * 0.06
         pan = 0.2 + 0.6 * i / 4
         L += b * (1 - pan); R += b * pan
+    impact(L, R, 1.3, riser_from=0.55)            # the logo lands (blur settles ~1.35 s)
     return L, R
 
 
@@ -92,6 +113,7 @@ def pixel():
     # low thump under the lock
     thump = tone(note(36) * (1 + 2 * np.exp(-np.clip(t - lock, 0, None) * 30)), "tri") * env(lock, 0.003, 0.02, 0.25) * 0.35
     L += thump; R += thump
+    impact(L, R, lock, riser_from=0.3, gain=0.8)   # the logo locks in
     # typing ticks for each letter of the tagline
     tag, type0, tdt = "Grab a beer and play.", 1.75, 0.045
     for i, ch in enumerate(tag):

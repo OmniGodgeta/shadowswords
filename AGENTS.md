@@ -1,3 +1,18 @@
+## Opening: logo impact + sound in the fallback (2026-12-24, v1.6.26)
+- Owner heard no voice after updating to 1.6.24/25. Likely causes: the video
+  took over 2 s on the first launch after an update, and the text fallback
+  had no sound at all; or the ringer was on vibrate/silent (sound is off
+  then, by design). Now the video gets 3.5 s, and the fallback plays the
+  same audio (`assets/intro/*.m4a`, extracted from the videos).
+- `logEvent` also prints to logcat (`RetroVerse: ...`, tag flutter); the
+  intro logs `intro: video|text fallback, sound on|off`. Emulator check:
+  "intro: video, sound on".
+- Logo impact (owner asked for sound fx when the logo appears): `impact()` in
+  `tool/intro/sound.py`: riser into a deep boom, crack and shimmer (Ember at
+  1.3 s, Pixel at the lock, 1.1 s). Voice moved to 1.45 s (`VOICE_AT`).
+  Rebuild: `sound.py ember x.wav`, mux over the video, then `voice.sh`, then
+  `ffmpeg -i X.mp4 -vn -c:a copy X.m4a`.
+
 ## Preview sound waits for the opening (2026-12-24, v1.6.25)
 - When the opening (BootSting) finishes, and on every page load after it,
   the app runs `window.__sswIntroDone = true` + `ssw-intro-done` event

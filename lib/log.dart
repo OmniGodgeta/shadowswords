@@ -1,5 +1,7 @@
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart' show debugPrint;
+
 /// A tiny in-memory ring buffer of recent app events, surfaced by the
 /// "Report a problem" screen. Nothing is persisted or sent anywhere on its own.
 class AppLog {
@@ -25,4 +27,7 @@ class AppLog {
 }
 
 /// Shorthand.
-void logEvent(String message) => AppLog.instance.add(message);
+void logEvent(String message) {
+  AppLog.instance.add(message);
+  debugPrint('RetroVerse: $message'); // also in `adb logcat` (tag flutter)
+}
