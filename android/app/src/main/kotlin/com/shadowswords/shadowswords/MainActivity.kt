@@ -72,11 +72,16 @@ class MainActivity : FlutterActivity() {
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "screenshot" -> takeScreenshot(result)
-                "nativeSystems" -> result.success(NativeSystems.siteIds())
+                "nativeSystems" -> result.success(NativeSystems.siteIds() + "@stream")
                 "nativePlay" -> {
                     val cfg = call.arguments as? String
                     val running = NativePlayerActivity.current
-                    if (cfg != null && running != null && !running.isFinishing &&
+                    if (cfg != null && runCatching { org.json.JSONObject(cfg).optString("kind") }.getOrNull() == "stream") {
+                        // A PC stream (Selkies): the native stream player.
+                        startActivityForResult(Intent(this, NativeStreamActivity::class.java)
+                            .putExtra(NativeStreamActivity.EXTRA_CONFIG, cfg), NATIVE_REQ)
+                        result.success(true)
+                    } else if (cfg != null && running != null && !running.isFinishing &&
                         running.gameKey == NativePlayerActivity.keyOf(org.json.JSONObject(cfg))) {
                         // Same game already open (page reloaded behind it): just show it.
                         startActivity(Intent(this, NativePlayerActivity::class.java)
