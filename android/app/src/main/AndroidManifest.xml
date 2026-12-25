@@ -40,6 +40,14 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+            <!-- Links are handled by app_links (_handleLink). Flutter's own
+                 deep linking pushed a second WebShell for every shadowswords://
+                 or https link, leaving the old WebView (and any game in it)
+                 running underneath: Mario Kart 64 ran twice, at ~35 fps. -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false"
+              />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>

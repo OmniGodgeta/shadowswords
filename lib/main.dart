@@ -872,7 +872,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     if (uri.scheme == 'shadowswords') {
       // shadowswords://play/nes/game.nes  ->  #/play/nes/game.nes
       final path = [uri.host, uri.path].join('').replaceAll(RegExp(r'^/+'), '');
-      if (path.isNotEmpty) hash = '#/$path';
+      if (path.isNotEmpty) hash = path == 'home' ? '#/' : '#/$path';
     } else if (uri.fragment.startsWith('/')) {
       hash = '#${uri.fragment}';
     }
