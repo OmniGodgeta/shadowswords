@@ -344,8 +344,21 @@ class NativePlayerActivity : ComponentActivity() {
      */
     private fun invitePlayers() {
         netplay?.room?.let { shareInvite(it); return }
-        toast("Opening a room…")
-        val n = NativeNetplay(this, api, { retroView }, cfg) { msg -> runOnUiThread { toast(msg) } }
+        // Android only lets an app feed sound into a call through the
+        // microphone path; the game audio replaces what the mic hears.
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) openRoom(true)
+        else {
+            toast("Allow the microphone so friends hear the game. Your voice isn't sent.")
+            micAsk.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private val micAsk = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok -> openRoom(ok) }
+
+    private fun openRoom(withAudio: Boolean) {
+        if (netplay != null) return
+        toast(if (withAudio) "Opening a room…" else "Opening a room (friends won't hear the game)…")
+        val n = NativeNetplay(this, withAudio, api, { retroView }, cfg) { msg -> runOnUiThread { toast(msg) } }
         netplay = n
         n.start { room -> runOnUiThread { shareInvite(room) } }
     }

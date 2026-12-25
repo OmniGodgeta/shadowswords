@@ -28,7 +28,7 @@ android {
     // Store native libraries compressed and extract them on install: the 33
     // built-in emulators are ~260 MB raw but ~75 MB compressed, and
     // NativeCores finds them as files in nativeLibraryDir.
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging { jniLibs { useLegacyPackaging = true; pickFirsts += "**/liblibretrodroid.so" } }
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).

@@ -1,0 +1,13 @@
+# LibretroDroid 0.14.0 + RetroVerse audio tap (GPL-3)
+
+The app replaces LibretroDroid's `liblibretrodroid.so` (jniLibs/<abi>/) with a build of
+LibretroDroid 0.14.0 (github.com/Swordfish90/LibretroDroid, tag 0.14.0, submodules
+oboe b15f5e39, libretro-common b0c348ea) plus `rvtap.cpp` and one line in
+`audio.cpp` `Audio::onAudioReady`, right after `resampler.resample(...)`:
+
+    rvtap::push(outputArray, numFrames, oboeStream->getSampleRate());
+
+(declared at the top: `namespace rvtap { void push(const int16_t*, int32_t, int32_t); }`),
+and `rvtap.cpp` added to `add_library(libretrodroid SHARED ...)` in CMakeLists.txt.
+Built with NDK 28.2, CMake 3.22.1, `-DANDROID_STL=c++_static -DANDROID_PLATFORM=android-21`,
+`-DCMAKE_CXX_FLAGS="-include functional"`, then `llvm-strip --strip-unneeded`.

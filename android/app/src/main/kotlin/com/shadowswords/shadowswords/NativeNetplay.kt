@@ -48,6 +48,8 @@ import kotlin.math.max
  */
 class NativeNetplay(
     private val ctx: Context,
+    /** RECORD_AUDIO granted: send the game's sound (the mic itself is never sent). */
+    private val withAudio: Boolean,
     private val api: RvApi,
     private val view: () -> GLRetroView?,
     private val cfg: JSONObject,
@@ -64,6 +66,8 @@ class NativeNetplay(
     private val egl = EglBase.create()
     private lateinit var source: VideoSource
     private lateinit var track: VideoTrack
+    private var audioTrack: org.webrtc.AudioTrack? = null
+    private var tapBuf = ShortArray(0)
     private var ice: List<PeerConnection.IceServer> = emptyList()
 
     private inner class Peer(val cid: String?, val slot: Int) {
@@ -87,7 +91,13 @@ class NativeNetplay(
             try {
                 ice = loadIce()
                 PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions())
+                val adm = if (withAudio && AudioTap.available) org.webrtc.audio.JavaAudioDeviceModule.builder(ctx)
+                    .setUseStereoInput(true).setInputSampleRate(48000)
+                    .setAudioBufferCallback { buf, _, ch, sr, bytes, t -> fillGameAudio(buf, ch, sr, bytes); t }
+                    .createAudioDeviceModule() else null
+                if (adm != null) AudioTap.enable(true)
                 factory = PeerConnectionFactory.builder()
+                    .apply { if (adm != null) setAudioDeviceModule(adm) }
                     .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
                     // Without a decoder factory a send-recv video m-line has no
                     // codecs in common and is offered with port 0 (no video).
@@ -95,6 +105,14 @@ class NativeNetplay(
                     .createPeerConnectionFactory()
                 source = factory.createVideoSource(false)
                 track = factory.createVideoTrack("v0", source)
+                if (adm != null) {
+                    val ac = MediaConstraints().apply {
+                        // Game audio, not speech: no echo cancelling / noise suppression / gain.
+                        for (k in listOf("googEchoCancellation", "googNoiseSuppression", "googAutoGainControl", "googHighpassFilter"))
+                            mandatory.add(MediaConstraints.KeyValuePair(k, "false"))
+                    }
+                    audioTrack = factory.createAudioTrack("a0", factory.createAudioSource(ac))
+                }
                 val body = JSONObject().put("sys", cfg.optString("sys")).put("file", cfg.optString("file"))
                     .put("name", cfg.optString("title")).put("cid", cid)
                 val r = api.postJson("/np/room", body)
@@ -115,6 +133,7 @@ class NativeNetplay(
         if (!alive) return
         alive = false
         capture.stop()
+        runCatching { if (AudioTap.available) AudioTap.enable(false) }
         io.execute {
             runCatching { primary?.pc?.close() }
             extras.values.forEach { runCatching { it.pc?.close() } }
@@ -241,6 +260,7 @@ class NativeNetplay(
         p.pc = pc
         val tr = pc.addTransceiver(track, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf("hoststream")))
         val sender = tr.sender
+        audioTrack?.let { pc.addTransceiver(it, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf("hoststream"))) }
         runCatching {
             val prm = sender.parameters
             prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
@@ -297,6 +317,27 @@ class NativeNetplay(
 
     private fun updateLinked() {
         linkedPlayers = (listOfNotNull(primary) + extras.values).count { it.linked }
+    }
+
+    // ---- audio: overwrite WebRTC's record buffer with the game's output ----
+    private var srcAcc = 0.0
+
+    /** Runs on WebRTC's record thread every 10 ms. The mic samples are discarded. */
+    private fun fillGameAudio(buf: ByteBuffer, ch: Int, sr: Int, bytes: Int) {
+        val out = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN); out.position(0)
+        val frames = bytes / 2 / ch
+        if (frames <= 0) return
+        // Take exactly the game frames that cover this 10 ms (fraction carried over).
+        srcAcc += frames * (AudioTap.rate().coerceAtLeast(8000).toDouble() / sr)
+        val n = srcAcc.toInt(); srcAcc -= n
+        if (tapBuf.size != n * 2) tapBuf = ShortArray(n * 2)
+        val got = if (n > 0) AudioTap.read(tapBuf) / 2 else 0
+        for (f in 0 until frames) {
+            val i = if (n > 0) (f.toLong() * n / frames).toInt() else 0
+            val l: Int; val r: Int
+            if (i < got) { l = tapBuf[i * 2].toInt(); r = tapBuf[i * 2 + 1].toInt() } else { l = 0; r = 0 }
+            if (ch == 1) out.putShort(((l + r) / 2).toShort()) else { out.putShort(l.toShort()); out.putShort(r.toShort()) }
+        }
     }
 
     // ---- inputs: EmulatorJS RetroPad indices -> LibretroDroid ----
