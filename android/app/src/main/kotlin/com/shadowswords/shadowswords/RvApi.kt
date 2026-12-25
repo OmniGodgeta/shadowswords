@@ -24,9 +24,12 @@ class RvApi(origin: String, private val auth: String, private val token: String)
 
     /** ROM into the app cache (kept between plays; same size = reuse). */
     fun downloadRom(cacheDir: File, sys: String, file: String, romPath: String, progress: (Long, Long) -> Unit): File {
-        val safe = file.replace(Regex("[^A-Za-z0-9._() \\[\\]-]"), "_")
-        val dir = File(cacheDir, "native-roms/$sys").apply { mkdirs() }
-        val out = File(dir, safe.takeLast(150))
+        // Keep the file's own name (arcade cores identify a set by its zip
+        // name); folders become a subdirectory key so names can't collide.
+        val name = file.substringAfterLast('/').replace(Regex("[/\\\\]"), "_")
+        val sub = Integer.toHexString(file.substringBeforeLast('/', "").hashCode())
+        val dir = File(cacheDir, "native-roms/$sys/$sub").apply { mkdirs() }
+        val out = File(dir, name)
         val url = if (romPath.startsWith("http")) romPath
             else if (romPath.isNotEmpty()) base + romPath
             else "$base/roms/rom/${enc(sys)}/${path(file)}"
@@ -55,6 +58,53 @@ class RvApi(origin: String, private val auth: String, private val token: String)
         }
         if (!tmp.renameTo(out)) throw IllegalStateException("couldn't store the game file")
         return out
+    }
+
+    /**
+     * A zipped / 7z / rar game the core can't open itself: the PC lists the
+     * archive and streams each file (/rom/unpack). Returns the file to boot
+     * (a .cue/.m3u/.chd/.iso if there is one, else the biggest file).
+     */
+    fun downloadUnpacked(cacheDir: File, sys: String, file: String, progress: (Long, Long) -> Unit): File {
+        val q = "sys=${enc(sys)}&file=${enc(file)}"
+        val dir = File(cacheDir, "native-roms/$sys/" + file.replace(Regex("[^A-Za-z0-9._() \\[\\]-]"), "_").takeLast(120) + ".d")
+        val listC = open("$base/rom/unpack?$q&list=1")
+        if (listC.responseCode != 200) throw IllegalStateException("the PC couldn't open the game archive (${listC.responseCode})")
+        val files = org.json.JSONObject(listC.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }).getJSONArray("files")
+        val entries = (0 until files.length()).map { files.getJSONObject(it) }.map { it.getString("name") to it.optLong("size") }
+        if (entries.isEmpty()) throw IllegalStateException("the game archive is empty")
+        val total = entries.sumOf { it.second }
+        var done = 0L
+        dir.mkdirs()
+        for ((name, size) in entries) {
+            val out = File(dir, name.substringAfterLast('/'))
+            if (out.exists() && out.length() == size) { done += size; continue }
+            val c = open("$base/rom/unpack?$q&entry=${enc(name)}")
+            if (c.responseCode != 200) throw IllegalStateException("the PC couldn't unpack ${name.substringAfterLast('/')}")
+            val tmp = File(dir, out.name + ".part")
+            var tick = 0L
+            c.inputStream.use { inp -> tmp.outputStream().use { o ->
+                val buf = ByteArray(256 * 1024)
+                while (true) { val n = inp.read(buf); if (n < 0) break; o.write(buf, 0, n); done += n
+                    if (done - tick > 1_000_000) { tick = done; progress(done, total) } }
+            } }
+            if (!tmp.renameTo(out)) throw IllegalStateException("couldn't store the game file")
+        }
+        val all = dir.listFiles()?.filter { !it.name.endsWith(".part") } ?: emptyList()
+        for (ext in listOf("m3u", "cue", "gdi", "chd", "iso", "ccd")) all.firstOrNull { it.extension.equals(ext, true) }?.let { return it }
+        return all.maxByOrNull { it.length() } ?: throw IllegalStateException("nothing to boot in the archive")
+    }
+
+    /** A BIOS file the PC has for this console, kept in the cores' system folder. */
+    fun ensureBios(systemDir: File, name: String) {
+        if (name.isEmpty() || name.contains("/") || name.contains("..")) return
+        val out = File(systemDir, name)
+        if (out.exists() && out.length() > 0) return
+        val c = open("$base/roms/bios/${enc(name)}")
+        if (c.responseCode != 200) return
+        val tmp = File(systemDir, "$name.part")
+        c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        tmp.renameTo(out)
     }
 
     private fun srmUrl(sys: String, file: String) = "$base/states/${enc(sys)}/${path(file)}?kind=srm"

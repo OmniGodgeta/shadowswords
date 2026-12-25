@@ -21,12 +21,57 @@ import kotlinx.coroutines.launch
 
 /**
  * Touch controls for the native player (RadialGamePad). Button ids are
- * Android keycodes, which LibretroDroid maps onto the libretro RetroPad.
- *
- * N64 on mupen64plus-next: RetroPad B = A, Y = B, L2 = Z, L1 = L, R1 = R,
- * right analog = C buttons, left analog = stick.
+ * Android keycodes, which LibretroDroid maps onto the libretro RetroPad:
+ * BUTTON_A = east, B = south, X = north, Y = west. Labels follow each
+ * console's own pad and its core's RetroPad mapping.
  */
 object NativePads {
+    private const val A = KeyEvent.KEYCODE_BUTTON_A
+    private const val B = KeyEvent.KEYCODE_BUTTON_B
+    private const val X = KeyEvent.KEYCODE_BUTTON_X
+    private const val Y = KeyEvent.KEYCODE_BUTTON_Y
+    private const val L1 = KeyEvent.KEYCODE_BUTTON_L1
+    private const val R1 = KeyEvent.KEYCODE_BUTTON_R1
+    private const val L2 = KeyEvent.KEYCODE_BUTTON_L2
+    private const val R2 = KeyEvent.KEYCODE_BUTTON_R2
+    private const val START = KeyEvent.KEYCODE_BUTTON_START
+    private const val SELECT = KeyEvent.KEYCODE_BUTTON_SELECT
+    const val MENU = KeyEvent.KEYCODE_BUTTON_MODE
+
+    private data class Layout(
+        /** Face buttons, listed clockwise from the right. */
+        val face: List<Pair<Int, String>>,
+        val l1: String? = null, val l2: String? = null,
+        val r1: String? = null, val r2: String? = null,
+        val select: String? = "SELECT", val start: String? = "START",
+        /** Left stick as the main left control (N64) or as an extra. */
+        val stickMain: Boolean = false, val stickExtra: Boolean = false,
+        /** Right analog as a 4-way cross (N64 C buttons) or a stick. */
+        val rightCross: String? = null, val rightStick: Boolean = false,
+        val faceRotation: Float = 0f,
+    )
+
+    private fun layout(pad: NativeSystems.Pad) = when (pad) {
+        // mupen64plus-next: RetroPad B = A, Y = B, L2 = Z, right analog = C.
+        NativeSystems.Pad.N64 -> Layout(listOf(B to "A", Y to "B"), l1 = "L", l2 = "Z", r1 = "R",
+            select = null, stickMain = true, rightCross = "C", faceRotation = 30f)
+        NativeSystems.Pad.SNES -> Layout(listOf(A to "A", X to "X", Y to "Y", B to "B"), l1 = "L", r1 = "R")
+        NativeSystems.Pad.GBA -> Layout(listOf(A to "A", B to "B"), l1 = "L", r1 = "R", faceRotation = 30f)
+        NativeSystems.Pad.TWO -> Layout(listOf(A to "A", B to "B"), faceRotation = 30f)
+        NativeSystems.Pad.FOUR -> Layout(listOf(A to "A", X to "X", Y to "Y", B to "B"), l1 = "L", r1 = "R")
+        // genesis_plus_gx / picodrive: Y = A, B = B, A = C, L = X, X = Y, R = Z.
+        NativeSystems.Pad.GENESIS -> Layout(listOf(A to "C", X to "Y", Y to "A", B to "B"), l1 = "X", r1 = "Z", select = "MODE")
+        // Beetle PCE / PC-FX: A = I, B = II.
+        NativeSystems.Pad.PCE -> Layout(listOf(A to "I", B to "II"), select = "SELECT", start = "RUN", faceRotation = 30f)
+        NativeSystems.Pad.PSX -> Layout(listOf(A to "○", X to "△", Y to "□", B to "✕"), l1 = "L1", l2 = "L2", r1 = "R1", r2 = "R2", stickExtra = true)
+        NativeSystems.Pad.PSP -> Layout(listOf(A to "○", X to "△", Y to "□", B to "✕"), l1 = "L", r1 = "R", stickExtra = true)
+        NativeSystems.Pad.NDS -> Layout(listOf(A to "A", X to "X", Y to "Y", B to "B"), l1 = "L", r1 = "R")
+        // FBNeo / MAME: buttons 1-4 on B A Y X, 5-6 on L R; SELECT = coin.
+        NativeSystems.Pad.ARCADE -> Layout(listOf(A to "2", X to "4", Y to "3", B to "1"), l1 = "5", r1 = "6", select = "COIN")
+        // VICE / PUAE / DOSBox Pure: RetroPad, SELECT opens their on-screen keyboard.
+        NativeSystems.Pad.COMPUTER -> Layout(listOf(A to "A", X to "X", Y to "Y", B to "FIRE"), l1 = "L", r1 = "R", select = "KEYS", stickExtra = true)
+    }
+
     private val theme = RadialGamePadTheme(
         normalColor = 0x66201A12, pressedColor = 0x99E4B15A.toInt(),
         backgroundColor = 0x22000000, textColor = 0xDDFFE7B0.toInt(),
@@ -35,67 +80,47 @@ object NativePads {
 
     private fun btn(id: Int, label: String) = ButtonConfig(id = id, label = label, contentDescription = label)
 
-    private fun n64Left() = RadialGamePadConfig(
-        sockets = 12, theme = theme,
-        primaryDial = PrimaryDialConfig.Stick(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Stick"),
-        secondaryDials = listOf(
-            SecondaryDialConfig.DoubleButton(2, 0f, btn(KeyEvent.KEYCODE_BUTTON_L2, "Z")),
-            SecondaryDialConfig.SingleButton(4, 1f, 0f, btn(KeyEvent.KEYCODE_BUTTON_L1, "L")),
-            SecondaryDialConfig.Cross(8, 2, 2.2f, 0.1f, CrossConfig(GLRetroView.MOTION_SOURCE_DPAD)),
-        ),
-    )
+    private fun left(l: Layout): RadialGamePadConfig {
+        val dials = mutableListOf<SecondaryDialConfig>()
+        l.l1?.let { dials += SecondaryDialConfig.SingleButton(3, 1f, 0f, btn(L1, it)) }
+        l.l2?.let { dials += SecondaryDialConfig.SingleButton(2, 1f, 0f, btn(L2, it)) }
+        l.select?.let { dials += SecondaryDialConfig.SingleButton(4, 1f, 0f, btn(SELECT, it)) }
+        if (l.stickMain) dials += SecondaryDialConfig.Cross(8, 2, 2.2f, 0.1f, CrossConfig(GLRetroView.MOTION_SOURCE_DPAD))
+        else if (l.stickExtra) dials += SecondaryDialConfig.Stick(9, 2, 2.2f, 0.1f, GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Stick")
+        return RadialGamePadConfig(
+            sockets = 12, theme = theme,
+            primaryDial = if (l.stickMain) PrimaryDialConfig.Stick(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Stick")
+                else PrimaryDialConfig.Cross(CrossConfig(GLRetroView.MOTION_SOURCE_DPAD)),
+            secondaryDials = dials,
+        )
+    }
 
-    private fun n64Right() = RadialGamePadConfig(
-        sockets = 12, theme = theme,
-        primaryDial = PrimaryDialConfig.PrimaryButtons(
-            listOf(btn(KeyEvent.KEYCODE_BUTTON_B, "A"), btn(KeyEvent.KEYCODE_BUTTON_Y, "B")),
-            rotationInDegrees = 30f,
-        ),
-        secondaryDials = listOf(
-            SecondaryDialConfig.DoubleButton(2, 0f, btn(KeyEvent.KEYCODE_BUTTON_R1, "R")),
-            SecondaryDialConfig.SingleButton(4, 1f, 0f, btn(KeyEvent.KEYCODE_BUTTON_START, "START")),
-            SecondaryDialConfig.SingleButton(10, 1f, -0.1f, btn(KeyEvent.KEYCODE_BUTTON_MODE, "MENU")),
-            SecondaryDialConfig.Cross(8, 2, 2.2f, 0.1f, CrossConfig(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, shape = CrossConfig.Shape.CIRCLE)),
-        ),
-    )
-
-    private fun retroLeft() = RadialGamePadConfig(
-        sockets = 12, theme = theme,
-        primaryDial = PrimaryDialConfig.Cross(CrossConfig(GLRetroView.MOTION_SOURCE_DPAD)),
-        secondaryDials = listOf(
-            SecondaryDialConfig.DoubleButton(2, 0f, btn(KeyEvent.KEYCODE_BUTTON_L1, "L")),
-            SecondaryDialConfig.SingleButton(4, 1f, 0f, btn(KeyEvent.KEYCODE_BUTTON_SELECT, "SELECT")),
-            SecondaryDialConfig.SingleButton(3, 1f, 0f, btn(KeyEvent.KEYCODE_BUTTON_L2, "L2")),
-            SecondaryDialConfig.Stick(9, 2, 2.2f, 0.1f, GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Stick"),
-        ),
-    )
-
-    private fun retroRight() = RadialGamePadConfig(
-        sockets = 12, theme = theme,
-        primaryDial = PrimaryDialConfig.PrimaryButtons(listOf(
-            btn(KeyEvent.KEYCODE_BUTTON_A, "A"), btn(KeyEvent.KEYCODE_BUTTON_X, "X"),
-            btn(KeyEvent.KEYCODE_BUTTON_Y, "Y"), btn(KeyEvent.KEYCODE_BUTTON_B, "B"),
-        )),
-        secondaryDials = listOf(
-            SecondaryDialConfig.DoubleButton(2, 0f, btn(KeyEvent.KEYCODE_BUTTON_R1, "R")),
-            SecondaryDialConfig.SingleButton(4, 1f, 0f, btn(KeyEvent.KEYCODE_BUTTON_START, "START")),
-            SecondaryDialConfig.SingleButton(3, 1f, 0f, btn(KeyEvent.KEYCODE_BUTTON_R2, "R2")),
-            SecondaryDialConfig.SingleButton(10, 1f, -0.1f, btn(KeyEvent.KEYCODE_BUTTON_MODE, "MENU")),
-        ),
-    )
+    private fun right(l: Layout): RadialGamePadConfig {
+        val dials = mutableListOf<SecondaryDialConfig>()
+        l.r1?.let { dials += SecondaryDialConfig.SingleButton(3, 1f, 0f, btn(R1, it)) }
+        l.r2?.let { dials += SecondaryDialConfig.SingleButton(2, 1f, 0f, btn(R2, it)) }
+        l.start?.let { dials += SecondaryDialConfig.SingleButton(4, 1f, 0f, btn(START, it)) }
+        dials += SecondaryDialConfig.SingleButton(10, 1f, -0.1f, btn(MENU, "MENU"))
+        if (l.rightCross != null) dials += SecondaryDialConfig.Cross(8, 2, 2.2f, 0.1f,
+            CrossConfig(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, shape = CrossConfig.Shape.CIRCLE))
+        else if (l.rightStick) dials += SecondaryDialConfig.Stick(8, 2, 2.2f, 0.1f, GLRetroView.MOTION_SOURCE_ANALOG_RIGHT)
+        return RadialGamePadConfig(
+            sockets = 12, theme = theme,
+            primaryDial = PrimaryDialConfig.PrimaryButtons(l.face.map { btn(it.first, it.second) }, rotationInDegrees = l.faceRotation),
+            secondaryDials = dials,
+        )
+    }
 
     fun attach(act: ComponentActivity, root: FrameLayout, pad: NativeSystems.Pad, onEvent: (Event) -> Unit) {
-        val (lc, rc) = when (pad) {
-            NativeSystems.Pad.N64 -> n64Left() to n64Right()
-            NativeSystems.Pad.RETRO -> retroLeft() to retroRight()
-        }
-        val left = RadialGamePad(lc, 8f, act).apply { gravityX = -1f; gravityY = 1f }
-        val right = RadialGamePad(rc, 8f, act).apply { gravityX = 1f; gravityY = 1f }
-        val size = (act.resources.displayMetrics.heightPixels.coerceAtMost(act.resources.displayMetrics.widthPixels) * 0.55).toInt()
-        root.addView(left, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START))
-        root.addView(right, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END))
+        val l = layout(pad)
+        val leftPad = RadialGamePad(left(l), 8f, act).apply { gravityX = -1f; gravityY = 1f }
+        val rightPad = RadialGamePad(right(l), 8f, act).apply { gravityX = 1f; gravityY = 1f }
+        val dm = act.resources.displayMetrics
+        val size = (minOf(dm.heightPixels, dm.widthPixels) * 0.55).toInt()
+        root.addView(leftPad, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START))
+        root.addView(rightPad, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END))
         act.lifecycleScope.launch {
-            merge(left.events(), right.events())
+            merge(leftPad.events(), rightPad.events())
                 .flowWithLifecycle(act.lifecycle, Lifecycle.State.RESUMED)
                 .collect { onEvent(it) }
         }

@@ -126,7 +126,14 @@ class NativePlayerActivity : ComponentActivity() {
             val core = withContext(Dispatchers.IO) {
                 NativeCores.ensure(this@NativePlayerActivity, system) { msg -> runOnUiThread { status?.text = msg } }
             }
+            val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
+            withContext(Dispatchers.IO) { api.ensureBios(sysDir, cfg.optString("bios")) }
+            val file = cfg.optString("file")
+            val archive = Regex("\\.(zip|7z|rar)$", RegexOption.IGNORE_CASE).containsMatchIn(file)
             val rom = withContext(Dispatchers.IO) {
+                if (archive && !system.keepArchive) api.downloadUnpacked(cacheDir, cfg.optString("sys"), file) { got, total ->
+                    runOnUiThread { status?.text = if (total > 0) "Downloading game… ${got * 100 / total}%" else "Downloading game…" }
+                } else
                 api.downloadRom(cacheDir, cfg.optString("sys"), cfg.optString("file"), cfg.optString("romPath")) { got, total ->
                     runOnUiThread {
                         status?.text = if (total > 0) "Downloading game… ${got * 100 / total}%"
@@ -198,7 +205,7 @@ class NativePlayerActivity : ComponentActivity() {
                 delay(5000)
                 val fps = (frames - last) / 5; last = frames
                 fpsLog.add(fps)
-                Log.i(TAG, "fps=$fps sys=${system.id}")
+                Log.i(TAG, "fps=$fps sys=${system.alias}")
             }
         }
         if (cfg.optBoolean("signedIn")) srmJob = lifecycleScope.launch {

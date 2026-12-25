@@ -6,42 +6,80 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.zip.ZipInputStream
 
-/** Consoles the native player runs, keyed by the site's system id. */
+/**
+ * Every console the site plays in the browser (EmulatorJS) runs natively in
+ * the app instead. Keyed by the site's core alias (EJS_LIBRETRO keys in
+ * app.js, plus the arcade per-game cores). Android cores are the same libretro
+ * cores where possible, so the game's own save (battery RAM) stays compatible
+ * with the browser player.
+ */
 object NativeSystems {
-    enum class Pad { N64, RETRO }
+    enum class Pad { N64, SNES, GBA, TWO, GENESIS, PSX, PSP, NDS, PCE, ARCADE, COMPUTER, FOUR }
 
     data class Sys(
-        val id: String,
+        val alias: String,
         /** libretro core base name (lib<core>_libretro_android.so). */
         val core: String,
         val pad: Pad,
         val variables: Map<String, String> = emptyMap(),
+        /** Hand the archive itself to the core (arcade sets, Amiga, DOS). */
+        val keepArchive: Boolean = false,
+    )
+
+    private val n64Vars = mapOf(
+        "mupen64plus-cpucore" to "dynamic_recompiler",
+        "mupen64plus-rdp-plugin" to "gliden64",
+        "mupen64plus-43screensize" to "960x720",
+        "mupen64plus-BilinearMode" to "standard",
+        "mupen64plus-EnableFBEmulation" to "True",
+        "mupen64plus-pak1" to "memory",
     )
 
     private val list = listOf(
-        Sys(
-            "n64", "mupen64plus_next_gles3", Pad.N64,
-            mapOf(
-                "mupen64plus-cpucore" to "dynamic_recompiler",
-                "mupen64plus-rdp-plugin" to "gliden64",
-                "mupen64plus-43screensize" to "960x720",
-                "mupen64plus-BilinearMode" to "standard",
-                "mupen64plus-EnableFBEmulation" to "True",
-                "mupen64plus-pak1" to "memory",
-            )
-        ),
+        Sys("n64", "mupen64plus_next_gles3", Pad.N64, n64Vars),
+        Sys("nes", "fceumm", Pad.TWO),
+        Sys("snes", "snes9x", Pad.SNES),
+        Sys("gb", "gambatte", Pad.TWO),
+        Sys("gba", "mgba", Pad.GBA),
+        Sys("nds", "melonds", Pad.NDS, mapOf("melonds_screen_layout" to "Left/Right", "melonds_touch_mode" to "Touch")),
+        Sys("segaMD", "genesis_plus_gx", Pad.GENESIS),
+        Sys("segaCD", "genesis_plus_gx", Pad.GENESIS),
+        Sys("segaMS", "smsplus", Pad.TWO),
+        Sys("segaGG", "genesis_plus_gx", Pad.TWO),
+        Sys("sega32x", "picodrive", Pad.GENESIS),
+        Sys("pce", "mednafen_pce", Pad.PCE),
+        Sys("pcfx", "mednafen_pcfx", Pad.PCE),
+        Sys("atari2600", "stella2014", Pad.TWO),
+        Sys("atari5200", "a5200", Pad.TWO),
+        Sys("atari7800", "prosystem", Pad.TWO),
+        Sys("lynx", "handy", Pad.TWO),
+        Sys("jaguar", "virtualjaguar", Pad.FOUR),
+        Sys("ws", "mednafen_wswan", Pad.TWO),
+        Sys("ngp", "mednafen_ngp", Pad.TWO),
+        Sys("vb", "mednafen_vb", Pad.TWO),
+        Sys("coleco", "gearcoleco", Pad.FOUR),
+        Sys("c64", "vice_x64sc", Pad.COMPUTER),
+        Sys("vic20", "vice_xvic", Pad.COMPUTER),
+        Sys("plus4", "vice_xplus4", Pad.COMPUTER),
+        Sys("psx", "pcsx_rearmed", Pad.PSX),
+        Sys("psp", "ppsspp", Pad.PSP),
+        Sys("3do", "opera", Pad.FOUR),
+        Sys("amiga", "puae", Pad.COMPUTER, keepArchive = true),
+        Sys("dos", "dosbox_pure", Pad.COMPUTER, keepArchive = true),
+        Sys("arcade", "fbneo", Pad.ARCADE, keepArchive = true),
+        Sys("fbneo", "fbneo", Pad.ARCADE, keepArchive = true),
+        Sys("mame", "mame2003_plus", Pad.ARCADE, keepArchive = true),
+        Sys("mame2003_plus", "mame2003_plus", Pad.ARCADE, keepArchive = true),
+        Sys("mame2003", "mame2003", Pad.ARCADE, keepArchive = true),
+        Sys("fbalpha2012_cps1", "fbalpha2012_cps1", Pad.ARCADE, keepArchive = true),
+        Sys("fbalpha2012_cps2", "fbalpha2012_cps2", Pad.ARCADE, keepArchive = true),
     )
 
-    /** Site system ids that map onto the same native system. */
-    private val aliases = mapOf("n64" to "n64")
+    fun forSite(sys: String, core: String): Sys? =
+        list.firstOrNull { it.alias == core } ?: list.firstOrNull { it.alias == sys }
 
-    fun forSite(sys: String, core: String): Sys? {
-        val id = aliases[sys] ?: return null
-        return list.firstOrNull { it.id == id }
-    }
-
-    /** What the site may hand over (sent to the page as window.__sswNative). */
-    fun siteIds(): List<String> = aliases.keys.toList()
+    /** Core aliases the site may hand over (sent to the page as window.__sswNative). */
+    fun siteIds(): List<String> = list.map { it.alias }
 }
 
 /** Finds a core bundled in the APK, or downloads it once from the libretro buildbot. */
@@ -55,9 +93,9 @@ object NativeCores {
         val dir = File(ctx.filesDir, "cores").apply { mkdirs() }
         val out = File(dir, so)
         if (out.exists() && out.length() > 0) return out.absolutePath
-        status("Downloading the ${sys.id.uppercase()} emulator (first time only)…")
+        status("Downloading the emulator (first time only)…")
         val conn = URL("$BUILDBOT${sys.core}_libretro_android.so.zip").openConnection() as HttpURLConnection
-        conn.connectTimeout = 15000; conn.readTimeout = 30000
+        conn.connectTimeout = 15000; conn.readTimeout = 60000
         if (conn.responseCode != 200) throw IllegalStateException("emulator download failed (${conn.responseCode})")
         val tmp = File(dir, "$so.part")
         ZipInputStream(conn.inputStream.buffered()).use { zip ->
