@@ -9,7 +9,23 @@ import java.net.URLEncoder
 class RvApi(origin: String, private val auth: String, private val token: String) {
     private val base = origin.trimEnd('/')
 
-    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+    private fun enc(s: String) = Companion.enc(s)
+    companion object { fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20") }
+
+    fun getJson(p: String): org.json.JSONObject {
+        val c = open(base + p)
+        val txt = (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: "{}"
+        return runCatching { org.json.JSONObject(txt) }.getOrElse { org.json.JSONObject().put("error", "HTTP ${c.responseCode}") }
+    }
+
+    fun postJson(p: String, body: org.json.JSONObject): org.json.JSONObject {
+        val c = open(base + p, "POST")
+        c.doOutput = true
+        c.setRequestProperty("content-type", "application/json")
+        c.outputStream.use { it.write(body.toString().toByteArray()) }
+        val txt = (if (c.responseCode < 400) c.inputStream else c.errorStream)?.use { it.readBytes().toString(Charsets.UTF_8) } ?: "{}"
+        return runCatching { org.json.JSONObject(txt) }.getOrElse { org.json.JSONObject().put("error", "HTTP ${c.responseCode}") }
+    }
     private fun path(file: String) = file.split("/").joinToString("/") { enc(it) }
 
     private fun open(url: String, method: String = "GET"): HttpURLConnection {

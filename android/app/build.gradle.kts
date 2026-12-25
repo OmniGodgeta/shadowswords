@@ -25,6 +25,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Store native libraries compressed and extract them on install: the 33
+    // built-in emulators are ~260 MB raw but ~75 MB compressed, and
+    // NativeCores finds them as files in nativeLibraryDir.
+    packaging { jniLibs { useLegacyPackaging = true } }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.shadowswords.shadowswords"
@@ -32,6 +37,9 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
+        // Flutter ships no 32-bit x86 engine, so the WebRTC/LibretroDroid x86
+        // copies were dead weight (~10 MB each).
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
@@ -76,6 +84,7 @@ dependencies {
     // Native emulator player: libretro frontend (GPL-3, powers Lemuroid) and
     // its touch gamepad. Cores are libretro builds in jniLibs / downloaded.
     implementation("com.github.Swordfish90:LibretroDroid:0.14.0")
+    implementation("io.github.webrtc-sdk:android:150.7871.10")
     implementation("com.github.Swordfish90:RadialGamePad:2.0.0")
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.2")

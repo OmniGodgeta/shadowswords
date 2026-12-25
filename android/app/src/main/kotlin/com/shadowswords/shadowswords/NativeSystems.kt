@@ -84,13 +84,14 @@ object NativeSystems {
 
 /** Finds a core bundled in the APK, or downloads it once from the libretro buildbot. */
 object NativeCores {
-    private const val BUILDBOT = "https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/"
+    private val abi = android.os.Build.SUPPORTED_ABIS.firstOrNull { it == "arm64-v8a" || it == "x86_64" } ?: "arm64-v8a"
+    private val BUILDBOT = "https://buildbot.libretro.com/nightly/android/latest/$abi/"
 
     fun ensure(ctx: Context, sys: NativeSystems.Sys, status: (String) -> Unit): String {
         val so = "lib${sys.core}_libretro_android.so"
         val bundled = File(ctx.applicationInfo.nativeLibraryDir, so)
         if (bundled.exists()) return so
-        val dir = File(ctx.filesDir, "cores").apply { mkdirs() }
+        val dir = File(ctx.filesDir, "cores/$abi").apply { mkdirs() }
         val out = File(dir, so)
         if (out.exists() && out.length() > 0) return out.absolutePath
         status("Downloading the emulator (first time only)…")

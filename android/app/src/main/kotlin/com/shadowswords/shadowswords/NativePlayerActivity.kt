@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 
@@ -73,6 +74,12 @@ class NativePlayerActivity : ComponentActivity() {
     private var frames = 0
     private var fpsLog = mutableListOf<Int>()
     private var exiting = false
+    private var netplay: NativeNetplay? = null
+    private var guest: NativeNetGuest? = null
+    private var coreFailed = false
+
+    private fun sendKey(action: Int, code: Int) { guest?.key(action, code) ?: retroView?.sendKeyEvent(action, code) }
+    private fun sendMotion(source: Int, x: Float, y: Float) { guest?.motion(source, x, y) ?: retroView?.sendMotionEvent(source, x, y) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,7 +104,39 @@ class NativePlayerActivity : ComponentActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = askExit()
         })
-        lifecycleScope.launch { prepareAndStart() }
+        val join = cfg.optString("join")
+        if (join.isNotEmpty()) startGuest(join) else lifecycleScope.launch { prepareAndStart() }
+    }
+
+    /** Joining someone's room: show their game, send this phone's buttons. */
+    private fun startGuest(room: String) {
+        val g = NativeNetGuest(this, api, room) { msg -> runOnUiThread { status?.text = msg; toast(msg) } }
+        guest = g
+        val v = g.createView()
+        root.removeAllViews()
+        root.addView(v, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        status = TextView(this).apply { setTextColor(0xCCFFE7B0.toInt()); textSize = 13f; setPadding(36, 28, 36, 0); gravity = Gravity.CENTER_HORIZONTAL }
+        root.addView(status, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        attachControls()
+        g.start()
+    }
+
+    private fun attachControls() {
+        NativePads.attach(this, root, system.pad) { ev ->
+            when (ev) {
+                is Event.Button -> {
+                    if (ev.id == KeyEvent.KEYCODE_BUTTON_MODE) { if (ev.action == KeyEvent.ACTION_DOWN) askExit() }
+                    else sendKey(ev.action, ev.id)
+                }
+                is Event.Direction -> sendMotion(ev.id, ev.xAxis, ev.yAxis)
+                else -> {}
+            }
+        }
+        root.addView(TextView(this).apply {
+            text = "✕"; setTextColor(0xCCFFD23D.toInt()); textSize = 20f
+            setPadding(36, 24, 36, 24)
+            setOnClickListener { askExit() }
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
     }
 
     // --- loading ---------------------------------------------------------------
@@ -127,7 +166,10 @@ class NativePlayerActivity : ComponentActivity() {
                 NativeCores.ensure(this@NativePlayerActivity, system) { msg -> runOnUiThread { status?.text = msg } }
             }
             val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
-            withContext(Dispatchers.IO) { api.ensureBios(sysDir, cfg.optString("bios")) }
+            withContext(Dispatchers.IO) {
+                api.ensureBios(sysDir, cfg.optString("bios"))
+                if (system.core == "ppsspp") unpackAsset("native/PPSSPP.zip", sysDir, "PPSSPP/.rv-ok")
+            }
             val file = cfg.optString("file")
             val archive = Regex("\\.(zip|7z|rar)$", RegexOption.IGNORE_CASE).containsMatchIn(file)
             val rom = withContext(Dispatchers.IO) {
@@ -153,6 +195,23 @@ class NativePlayerActivity : ComponentActivity() {
         }
     }
 
+    /** Support files shipped in the APK (PSP fonts/firmware data), unpacked once. */
+    private fun unpackAsset(asset: String, dir: File, marker: String) {
+        val done = File(dir, marker)
+        if (done.exists()) return
+        runOnUiThread { status?.text = "Preparing the emulator (first time only)…" }
+        java.util.zip.ZipInputStream(assets.open(asset).buffered()).use { zip ->
+            var e = zip.nextEntry
+            while (e != null) {
+                val out = File(dir, e.name)
+                if (!out.canonicalPath.startsWith(dir.canonicalPath + File.separator)) { e = zip.nextEntry; continue }
+                if (e.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); out.outputStream().use { zip.copyTo(it) } }
+                e = zip.nextEntry
+            }
+        }
+        done.parentFile?.mkdirs(); done.writeText("ok")
+    }
+
     private fun start(core: String, rom: File, srm: ByteArray?) {
         val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
         val saveDir = File(filesDir, "libretro/saves").apply { mkdirs() }
@@ -175,25 +234,17 @@ class NativePlayerActivity : ComponentActivity() {
         view.isFocusable = true
         view.requestFocus()
 
-        NativePads.attach(this, root, system.pad) { ev ->
-            when (ev) {
-                is Event.Button -> {
-                    if (ev.id == KeyEvent.KEYCODE_BUTTON_MODE) { if (ev.action == KeyEvent.ACTION_DOWN) askExit() }
-                    else view.sendKeyEvent(ev.action, ev.id)
-                }
-                is Event.Direction -> view.sendMotionEvent(ev.id, ev.xAxis, ev.yAxis)
-                else -> {}
-            }
-        }
-        root.addView(TextView(this).apply {
-            text = "✕"; setTextColor(0xCCFFD23D.toInt()); textSize = 20f
-            setPadding(36, 24, 36, 24)
-            setOnClickListener { askExit() }
-        }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START))
+        attachControls()
 
         lifecycleScope.launch {
             view.getGLRetroErrors().flowWithLifecycle(lifecycle, Lifecycle.State.RESUMED).collect {
-                showStatus("The emulator stopped (error $it).", progress = false)
+                coreFailed = true
+                Log.w(TAG, "core error $it sys=${system.alias} file=${cfg.optString("file")}")
+                showStatus(when (it) {
+                    1 -> "This game didn't load in the native player. Its files may need a BIOS the PC doesn't have."
+                    0 -> "The emulator couldn't be loaded on this phone."
+                    else -> "The emulator stopped (error $it)."
+                }, progress = false)
             }
         }
         lifecycleScope.launch {
@@ -216,21 +267,20 @@ class NativePlayerActivity : ComponentActivity() {
     // --- input from Bluetooth / USB pads ---------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val v = retroView
         val k = event.keyCode
-        if (v != null && k != KeyEvent.KEYCODE_BACK && k != KeyEvent.KEYCODE_VOLUME_UP && k != KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if ((retroView != null || guest != null) && k != KeyEvent.KEYCODE_BACK && k != KeyEvent.KEYCODE_VOLUME_UP && k != KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (k == KeyEvent.KEYCODE_BUTTON_MODE) { if (event.action == KeyEvent.ACTION_DOWN) askExit(); return true }
-            v.sendKeyEvent(event.action, k)
+            sendKey(event.action, k)
             return true
         }
         return super.dispatchKeyEvent(event)
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        val v = retroView ?: return super.dispatchGenericMotionEvent(event)
-        v.sendMotionEvent(GLRetroView.MOTION_SOURCE_DPAD, event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y))
-        v.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
-        v.sendMotionEvent(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ))
+        if (retroView == null && guest == null) return super.dispatchGenericMotionEvent(event)
+        sendMotion(GLRetroView.MOTION_SOURCE_DPAD, event.getAxisValue(MotionEvent.AXIS_HAT_X), event.getAxisValue(MotionEvent.AXIS_HAT_Y))
+        sendMotion(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, event.getAxisValue(MotionEvent.AXIS_X), event.getAxisValue(MotionEvent.AXIS_Y))
+        sendMotion(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, event.getAxisValue(MotionEvent.AXIS_Z), event.getAxisValue(MotionEvent.AXIS_RZ))
         return true
     }
 
@@ -242,12 +292,17 @@ class NativePlayerActivity : ComponentActivity() {
         return h xor b.size.toLong()
     }
 
+    /** True when there is nothing left to back up (saved, unchanged or no save). */
     private suspend fun uploadSrm(force: Boolean): Boolean {
-        val v = retroView ?: return false
-        val bytes = withContext(Dispatchers.IO) { try { v.serializeSRAM() } catch (e: Exception) { null } } ?: return false
-        if (bytes.isEmpty() || bytes.all { it == 0.toByte() } || bytes.all { it == 0xFF.toByte() }) return false
+        val v = retroView ?: return true
+        if (coreFailed) return true
+        // serializeSRAM waits on the emulator thread; never let a stuck core
+        // freeze the exit (it held every later game on "Saving…").
+        val bytes = withTimeoutOrNull(4000) {
+            withContext(Dispatchers.IO) { try { v.serializeSRAM() } catch (e: Exception) { null } }
+        } ?: return !force
+        if (bytes.isEmpty() || bytes.all { it == 0.toByte() } || bytes.all { it == 0xFF.toByte() }) return true
         val h = hash(bytes)
-        if (!force && h == srmLastHash) return false
         if (h == srmLastHash) return true
         val r = withContext(Dispatchers.IO) {
             api.putSrm(cfg.optString("sys"), cfg.optString("file"), bytes, srmVersion)
@@ -262,15 +317,50 @@ class NativePlayerActivity : ComponentActivity() {
 
     private fun askExit() {
         if (exiting) return
+        if (guest != null) {
+            AlertDialog.Builder(this).setTitle(cfg.optString("title", "Game"))
+                .setItems(arrayOf("Keep playing", "Leave the game")) { _, w -> if (w == 1) { exiting = true; finishWith("ok") } }
+                .show()
+            return
+        }
         retroView?.pauseGame()
         AlertDialog.Builder(this)
             .setTitle(cfg.optString("title", "Game"))
-            .setItems(arrayOf("Keep playing", "Save and exit")) { _, which ->
-                if (which == 1) exitGame() else retroView?.resumeGame()
+            .setItems(arrayOf("Keep playing", if (netplay == null) "Invite players (multiplayer)" else "Share the invite again", "Save and exit")) { _, which ->
+                when (which) {
+                    1 -> invitePlayers()
+                    2 -> exitGame()
+                    else -> retroView?.resumeGame()
+                }
             }
             .setOnCancelListener { retroView?.resumeGame() }
             .show()
     }
+
+    /**
+     * Hosts a room on the PC's netplay server. Friends open the invite in
+     * RetroVerse (or any browser) and join as Players 2-4: they see this
+     * phone's game and their buttons come back here.
+     */
+    private fun invitePlayers() {
+        netplay?.room?.let { shareInvite(it); return }
+        toast("Opening a room…")
+        val n = NativeNetplay(this, api, { retroView }, cfg) { msg -> runOnUiThread { toast(msg) } }
+        netplay = n
+        n.start { room -> runOnUiThread { shareInvite(room) } }
+    }
+
+    private fun shareInvite(room: String) {
+        val sys = cfg.optString("sys"); val file = cfg.optString("file")
+        val hash = "#/play/" + RvApi.enc(sys) + "/" + file.split("/").joinToString("/") { RvApi.enc(it) }
+        val link = cfg.optString("origin").trimEnd('/') + "/?join=" + RvApi.enc(room) + hash
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, "Play ${cfg.optString("title", "a game")} with me in RetroVerse: $link")
+        runCatching { startActivity(Intent.createChooser(send, "Invite players")) }
+        toast("Room $room is open. Players join from the invite.")
+    }
+
+    private fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 
     private fun exitGame() {
         if (exiting) return
@@ -301,6 +391,8 @@ class NativePlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        netplay?.stop(); netplay = null
+        guest?.stop(); guest = null
         if (current === this) current = null
         super.onDestroy()
     }

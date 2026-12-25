@@ -54,3 +54,7 @@ app.*.map.json
 
 # Local, untracked: a Peak local-Supabase config (see AGENTS.md). Never commit.
 env.json
+
+# Native emulators: fetched by tool/fetch-cores.sh (too big for git)
+android/app/src/main/jniLibs/arm64-v8a/*_libretro_android.so
+android/app/src/main/assets/native/PPSSPP.zip

@@ -486,3 +486,8 @@ its stream runs on :8736. Published 1.6.18 did not carry this mapping.
 1.6.19 (versionCode 28) does. Physical phone and controller checks remain.
 Netplay reconnect and player-seat fixes are in the live site and do not
 need this APK.
+
+## Native player (app 1.7+)
+- Every console the site used to play in the WebView (EmulatorJS) now runs in `NativePlayerActivity` (LibretroDroid + libretro cores, RadialGamePad controls). Site hands off via the `SSNative` JS channel (site app.js `routePlayGame`).
+- **Before a release build run `tool/fetch-cores.sh`**: it puts the 33 arm64 cores into `android/app/src/main/jniLibs/arm64-v8a/` and the PSP support zip into `assets/native/` (both gitignored, too big for git). Without it the app falls back to downloading each core on first play.
+- Multiplayer: `NativeNetplay` hosts (streams the game video over WebRTC, takes Players 2-4 inputs), `NativeNetGuest` joins (video + buttons). Same protocol as the site's web netplay (`/np/room`, `/np/sig`, datachannels `np`/`npi`), so web guests and native guests mix.
