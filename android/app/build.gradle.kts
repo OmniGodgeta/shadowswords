@@ -59,6 +59,7 @@ android {
                 signingConfigs.getByName("release")
             else
                 signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 }
@@ -72,6 +73,13 @@ kotlin {
 dependencies {
     // MediaSession for lock-screen / Bluetooth / car controls of the web music player.
     implementation("androidx.media:media:1.7.0")
+    // Native emulator player: libretro frontend (GPL-3, powers Lemuroid) and
+    // its touch gamepad. Cores are libretro builds in jniLibs / downloaded.
+    implementation("com.github.Swordfish90:LibretroDroid:0.14.0")
+    implementation("com.github.Swordfish90:RadialGamePad:2.0.0")
+    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 }
 
 flutter {

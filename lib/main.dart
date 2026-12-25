@@ -321,6 +321,20 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
         onMessageReceived: (msg) => _setPlaying(msg.message == '1'),
       )
       ..addJavaScriptChannel(
+        // Native emulator player: the site posts a JSON game description.
+        'SSNative',
+        onMessageReceived: (msg) async {
+          logEvent('native play ${msg.message.length} bytes');
+          final ok = await _native.invokeMethod<bool>('nativePlay', msg.message) ?? false;
+          if (!ok) {
+            try {
+              await _controller.runJavaScript(
+                  'window.dispatchEvent(new CustomEvent("ssw-native-exit",{detail:{result:"failed"}}))');
+            } catch (_) {}
+          }
+        },
+      )
+      ..addJavaScriptChannel(
         'SSNotify',
         onMessageReceived: (msg) {
           // Site registers the presence id + origin so we can watch for netplay
@@ -396,6 +410,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
             });
             _patchExternalLinks();
             _injectMediaBridge();
+            _announceNative();
             _injectEjsBase();
             if (!_showSting) _tellIntroDone();
             if (settings.offlineEmulator) _fetchCoreList();
@@ -505,6 +520,15 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
   }
 
   // --- external links -------------------------------------------------------
+
+  // Tell the site which consoles the native player runs.
+  Future<void> _announceNative() async {
+    try {
+      final ids = await _native.invokeMethod<List<dynamic>>('nativeSystems') ?? const [];
+      await _controller.runJavaScript('window.__sswNative=${jsonEncode(ids)};'
+          'window.dispatchEvent(new Event("ssw-native-ready"));');
+    } catch (_) {}
+  }
 
   void _patchExternalLinks() {
     _controller.runJavaScript('''
@@ -621,6 +645,16 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
           _updateError = '${call.arguments ?? 'install failed'}';
         });
       }
+      return null;
+    }
+    if (call.method == 'nativeExit') {
+      // Native player closed: tell the page (it returns to the game page).
+      final r = jsonEncode('${call.arguments ?? '{}'}');
+      logEvent('native player exit ${call.arguments}');
+      try {
+        await _controller.runJavaScript(
+            'window.dispatchEvent(new CustomEvent("ssw-native-exit",{detail:JSON.parse($r)}))');
+      } catch (_) {}
       return null;
     }
     if (call.method == 'openInvite') {

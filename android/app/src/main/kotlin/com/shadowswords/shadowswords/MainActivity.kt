@@ -60,6 +60,7 @@ class MainActivity : FlutterActivity() {
     private val pendingMicResults = mutableListOf<MethodChannel.Result>()
     private val MIC_REQ = 4711
     private val NOTIFY_REQ = 4712
+    private val NATIVE_REQ = 4713
     private val ACTION_PACKAGE_INSTALL_STATUS = "com.shadowswords.shadowswords.PACKAGE_INSTALL_STATUS"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -71,6 +72,25 @@ class MainActivity : FlutterActivity() {
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 "screenshot" -> takeScreenshot(result)
+                "nativeSystems" -> result.success(NativeSystems.siteIds())
+                "nativePlay" -> {
+                    val cfg = call.arguments as? String
+                    val running = NativePlayerActivity.current
+                    if (cfg != null && running != null && !running.isFinishing &&
+                        running.gameKey == NativePlayerActivity.keyOf(org.json.JSONObject(cfg))) {
+                        // Same game already open (page reloaded behind it): just show it.
+                        startActivity(Intent(this, NativePlayerActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                        result.success(true)
+                    } else if (cfg == null) result.success(false) else {
+                        startActivityForResult(
+                            Intent(this, NativePlayerActivity::class.java)
+                                .putExtra(NativePlayerActivity.EXTRA_CONFIG, cfg),
+                            NATIVE_REQ
+                        )
+                        result.success(true)
+                    }
+                }
                 "ringerNormal" -> {
                     val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
                     result.success(am?.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL)
@@ -260,6 +280,15 @@ class MainActivity : FlutterActivity() {
         stopInviteWatch()
         channel = null
         super.onDestroy()
+    }
+
+    @Deprecated("FlutterActivity still routes results here")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == NATIVE_REQ) {
+            val r = data?.getStringExtra(NativePlayerActivity.EXTRA_RESULT) ?: "{\"result\":\"closed\"}"
+            channel?.invokeMethod("nativeExit", r)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

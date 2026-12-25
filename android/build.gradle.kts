@@ -2,6 +2,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // LibretroDroid + RadialGamePad (native emulator player).
+        maven { url = uri("https://jitpack.io") }
     }
 }
 
