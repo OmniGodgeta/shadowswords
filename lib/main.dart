@@ -876,7 +876,29 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     } else if (uri.fragment.startsWith('/')) {
       hash = '#${uri.fragment}';
     }
-    if (hash != null) _goHashOrPend(hash);
+    if (hash == null) return;
+    // A room invite (shadowswords://play/snes/game.sfc?join=ROOM, or an
+    // https invite link opened with the app) must keep its ?join / ?party
+    // query, or the site opens the game without joining. Load it like a
+    // notification invite.
+    final join = uri.queryParameters['join'] ?? '';
+    final party = uri.queryParameters['party'] ?? '';
+    final hex = RegExp(r'^[0-9a-fA-F]{4,32}$');
+    if (hex.hasMatch(join) && hash.startsWith('#/play/')) {
+      final q = 'join=$join${hex.hasMatch(party) ? '&party=$party' : ''}';
+      final url = '${Uri.parse(settings.siteUrl).replace(query: q, fragment: '')}'
+              .replaceAll(RegExp(r'#$'), '') +
+          hash;
+      logEvent('deep link invite $hash');
+      if (!_firstLoadDone || !_launchInviteChecked) {
+        _pendingInviteUrl = url;
+        _pendingHash = null;
+      } else {
+        try { _controller.loadRequest(Uri.parse(url)); } catch (_) {}
+      }
+      return;
+    }
+    _goHashOrPend(hash);
   }
 
   Future<void> _initHomeWidget() async {

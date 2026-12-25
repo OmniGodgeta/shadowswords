@@ -73,6 +73,15 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="shadowswords"/>
             </intent-filter>
+            <!-- RetroVerse invite links (https://retroverse.../?join=ROOM#/play/...).
+                 Not auto-verified (tailnet host), so Android asks or the user
+                 enables "Open supported links" for the app. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="retroverse.tail51f9d6.ts.net"/>
+            </intent-filter>
         </activity>
 
         <service
