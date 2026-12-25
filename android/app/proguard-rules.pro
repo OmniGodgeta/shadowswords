@@ -2,3 +2,5 @@
 -keep class com.swordfish.libretrodroid.** { *; }
 -keep class com.swordfish.radialgamepad.** { *; }
 -keep class org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+-dontwarn org.jni_zero.**

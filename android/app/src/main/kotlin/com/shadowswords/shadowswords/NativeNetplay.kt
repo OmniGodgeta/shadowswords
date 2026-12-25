@@ -89,6 +89,9 @@ class NativeNetplay(
                 PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx.applicationContext).createInitializationOptions())
                 factory = PeerConnectionFactory.builder()
                     .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
+                    // Without a decoder factory a send-recv video m-line has no
+                    // codecs in common and is offered with port 0 (no video).
+                    .setVideoDecoderFactory(org.webrtc.DefaultVideoDecoderFactory(egl.eglBaseContext))
                     .createPeerConnectionFactory()
                 source = factory.createVideoSource(false)
                 track = factory.createVideoTrack("v0", source)
@@ -236,14 +239,14 @@ class NativeNetplay(
             override fun onAddTrack(r: RtpReceiver, s: Array<out MediaStream>) {}
         }) ?: throw IllegalStateException("WebRTC unavailable")
         p.pc = pc
-        val sender = pc.addTrack(track, listOf("hoststream"))
+        val tr = pc.addTransceiver(track, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf("hoststream")))
+        val sender = tr.sender
         runCatching {
             val prm = sender.parameters
             prm.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             prm.encodings.firstOrNull()?.apply { maxBitrateBps = 2_500_000; maxFramerate = 60 }
             sender.parameters = prm
         }
-        pc.transceivers.firstOrNull { it.sender == sender }?.direction = RtpTransceiver.RtpTransceiverDirection.SEND_ONLY
         p.dc = pc.createDataChannel("np", DataChannel.Init().apply { ordered = true }).also { bindDc(p, it, reliable = true) }
         p.dci = pc.createDataChannel("npi", DataChannel.Init().apply { ordered = false; maxRetransmits = 0 }).also { bindDc(p, it, reliable = false) }
         pc.createOffer(Sdp(onCreate = { desc ->

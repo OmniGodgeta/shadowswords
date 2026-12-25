@@ -107,8 +107,32 @@ class RvApi(origin: String, private val auth: String, private val token: String)
             if (!tmp.renameTo(out)) throw IllegalStateException("couldn't store the game file")
         }
         val all = dir.listFiles()?.filter { !it.name.endsWith(".part") } ?: emptyList()
+        all.filter { it.extension.equals("cue", true) }.forEach { fixCue(it, all) }
         for (ext in listOf("m3u", "cue", "gdi", "chd", "iso", "ccd")) all.firstOrNull { it.extension.equals(ext, true) }?.let { return it }
         return all.maxByOrNull { it.length() } ?: throw IllegalStateException("nothing to boot in the archive")
+    }
+
+    /**
+     * Some dumps' .cue names a track file slightly differently from the file
+     * in the archive ("(1994)(EA)" vs "(1994) (EA)"). Desktop emulators shrug
+     * that off, Android cores refuse the game. Point missing tracks at the
+     * real files (in order, by extension).
+     */
+    private fun fixCue(cue: File, files: List<File>) {
+        val text = cue.readText(Charsets.ISO_8859_1)
+        val re = Regex("(?im)^(\\s*FILE\\s+)\"([^\"]+)\"(.*)$")
+        val refs = re.findAll(text).toList()
+        if (refs.isEmpty() || refs.all { File(cue.parentFile, it.groupValues[2]).exists() }) return
+        val used = refs.map { it.groupValues[2] }.filter { File(cue.parentFile, it).exists() }.toMutableSet()
+        val pool = files.filter { !it.extension.equals("cue", true) && !it.extension.equals("m3u", true) }.sortedBy { it.name }
+        val out = re.replace(text) { m ->
+            val name = m.groupValues[2]
+            if (File(cue.parentFile, name).exists()) return@replace m.value
+            val ext = name.substringAfterLast('.', "")
+            val pick = pool.firstOrNull { it.name !in used && it.extension.equals(ext, true) } ?: pool.firstOrNull { it.name !in used }
+            if (pick == null) m.value else { used += pick.name; m.groupValues[1] + "\"" + pick.name + "\"" + m.groupValues[3] }
+        }
+        if (out != text) cue.writeText(out, Charsets.ISO_8859_1)
     }
 
     /** A BIOS file the PC has for this console, kept in the cores' system folder. */
