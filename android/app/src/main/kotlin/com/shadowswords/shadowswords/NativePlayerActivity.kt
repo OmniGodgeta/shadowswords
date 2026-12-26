@@ -123,8 +123,9 @@ class NativePlayerActivity : ComponentActivity() {
         g.start()
     }
 
+    private var padVis: NativePads.Visibility? = null
     private fun attachControls() {
-        NativePads.attach(this, root, system.pad) { ev ->
+        padVis = NativePads.attach(this, root, system.pad) { ev ->
             when (ev) {
                 is Event.Button -> {
                     if (ev.id == KeyEvent.KEYCODE_BUTTON_MODE) { if (ev.action == KeyEvent.ACTION_DOWN) askExit() }
@@ -440,6 +441,7 @@ class NativePlayerActivity : ComponentActivity() {
             "Save and exit" to { exitGame() },
             "Screenshot" to { takeShot() },
             "Cheats" to { showCheats() },
+            (if (padVis?.shown == true) "Hide touch controls" else "Show touch controls") to { padVis?.let { it.forced = !it.shown }; retroView?.resumeGame(); Unit },
             "Screen filter: ${FILTERS.firstOrNull { it.first == screenFilter() }?.second ?: "Smooth"}" to { chooseFilter() },
         )
         if (netplay == null) items += (if (fast) "Normal speed" else "Fast forward (2×)") to { toggleFast() }

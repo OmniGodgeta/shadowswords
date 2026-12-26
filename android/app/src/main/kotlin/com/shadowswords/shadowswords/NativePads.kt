@@ -111,7 +111,39 @@ object NativePads {
         )
     }
 
-    fun attach(act: ComponentActivity, root: FrameLayout, pad: NativeSystems.Pad, onEvent: (Event) -> Unit) {
+    /** A physical gamepad/joystick (Bluetooth or USB) is connected. */
+    fun gamepadConnected(): Boolean = android.view.InputDevice.getDeviceIds().any { id ->
+        val d = android.view.InputDevice.getDevice(id) ?: return@any false
+        val src = d.sources
+        !d.isVirtual && ((src and android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD ||
+            (src and android.view.InputDevice.SOURCE_JOYSTICK) == android.view.InputDevice.SOURCE_JOYSTICK)
+    }
+
+    /**
+     * Hides the touch pads while a controller is connected (re-checked on
+     * connect/disconnect). [forced] = the player's own choice from the menu:
+     * null follows the controller, true/false overrides it.
+     */
+    class Visibility(private val act: ComponentActivity, private val views: List<android.view.View>) : android.hardware.input.InputManager.InputDeviceListener {
+        var forced: Boolean? = null
+            set(v) { field = v; apply() }
+        val shown get() = views.firstOrNull()?.visibility == android.view.View.VISIBLE
+        private val im = act.getSystemService(android.hardware.input.InputManager::class.java)
+        init { im.registerInputDeviceListener(this, android.os.Handler(android.os.Looper.getMainLooper())); apply()
+            act.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+                override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) { im.unregisterInputDeviceListener(this@Visibility) }
+            })
+        }
+        fun apply() {
+            val show = forced ?: !gamepadConnected()
+            views.forEach { it.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE }
+        }
+        override fun onInputDeviceAdded(id: Int) = apply()
+        override fun onInputDeviceRemoved(id: Int) = apply()
+        override fun onInputDeviceChanged(id: Int) = apply()
+    }
+
+    fun attach(act: ComponentActivity, root: FrameLayout, pad: NativeSystems.Pad, onEvent: (Event) -> Unit): Visibility {
         val l = layout(pad)
         val leftPad = RadialGamePad(left(l), 8f, act).apply { gravityX = -1f; gravityY = 1f }
         val rightPad = RadialGamePad(right(l), 8f, act).apply { gravityX = 1f; gravityY = 1f }
@@ -124,5 +156,6 @@ object NativePads {
                 .flowWithLifecycle(act.lifecycle, Lifecycle.State.RESUMED)
                 .collect { onEvent(it) }
         }
+        return Visibility(act, listOf(leftPad, rightPad))
     }
 }

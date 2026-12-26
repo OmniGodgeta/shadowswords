@@ -363,6 +363,7 @@ class NativeStreamActivity : ComponentActivity() {
         return true
     }
 
+    private var padVis: NativePads.Visibility? = null
     private fun attachPad() {
         val theme = RadialGamePadTheme(normalColor = 0x55201A12, pressedColor = 0x99E4B15A.toInt(), backgroundColor = 0x18000000,
             textColor = 0xDDFFE7B0.toInt(), normalStrokeColor = 0x66E4B15A, backgroundStrokeColor = 0x44E4B15A)
@@ -391,6 +392,7 @@ class NativeStreamActivity : ComponentActivity() {
         val size = (minOf(dm.heightPixels, dm.widthPixels) * 0.55).toInt()
         root.addView(lp, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START))
         root.addView(rp, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END))
+        padVis = NativePads.Visibility(this, listOf(lp, rp))
         lifecycleScope.launch {
             merge(lp.events(), rp.events()).collect { ev ->
                 when (ev) {
@@ -409,9 +411,18 @@ class NativeStreamActivity : ComponentActivity() {
     // ---- exit ----
     private fun askExit() {
         val owner = cfg.optBoolean("owner", true)
-        val items = if (owner) arrayOf("Keep playing", "Screenshot", "Leave (the game keeps running on the PC)", "Stop the game") else arrayOf("Keep playing", "Screenshot", "Leave")
+        val pads = padVis
+        val padItem = if (pads == null) null else if (pads.shown) "Hide touch controls" else "Show touch controls"
+        val items = listOfNotNull("Keep playing", "Screenshot", padItem, "Leave" + (if (owner) " (the game keeps running on the PC)" else ""), if (owner) "Stop the game" else null)
         AlertDialog.Builder(this).setTitle(cfg.optString("title", "Stream"))
-            .setItems(items) { _, w -> when (w) { 1 -> takeShot(); 2 -> finishWith("left"); 3 -> finishWith("stop") } }
+            .setItems(items.toTypedArray()) { _, w ->
+                when (items[w]) {
+                    "Screenshot" -> takeShot()
+                    padItem -> pads?.let { it.forced = !it.shown }
+                    "Stop the game" -> finishWith("stop")
+                    else -> if (items[w].startsWith("Leave")) finishWith("left")
+                }
+            }
             .show()
     }
 
