@@ -69,6 +69,9 @@ object NativePads {
         // FBNeo / MAME: buttons 1-4 on B A Y X, 5-6 on L R; SELECT = coin.
         NativeSystems.Pad.ARCADE -> Layout(listOf(A to "2", X to "4", Y to "3", B to "1"), l1 = "5", r1 = "6", select = "COIN")
         // VICE / PUAE / DOSBox Pure: RetroPad, SELECT opens their on-screen keyboard.
+        // EKA2L1: A = OK, B = 5, Y = 7, X = 0, L/R = soft keys, L2/R2 = * #, Start = call, Select = C.
+        NativeSystems.Pad.NGAGE -> Layout(listOf(A to "OK", X to "0", Y to "7", B to "5"), l1 = "◀", l2 = "*", r1 = "▶", r2 = "#",
+            select = "C", start = "CALL")
         NativeSystems.Pad.COMPUTER -> Layout(listOf(A to "A", X to "X", Y to "Y", B to "FIRE"), l1 = "L", r1 = "R", select = "KEYS", stickExtra = true)
     }
 

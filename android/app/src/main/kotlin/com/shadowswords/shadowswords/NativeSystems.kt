@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream
  * with the browser player.
  */
 object NativeSystems {
-    enum class Pad { N64, SNES, GBA, TWO, GENESIS, PSX, PSP, NDS, PCE, ARCADE, COMPUTER, FOUR }
+    enum class Pad { N64, SNES, GBA, TWO, GENESIS, PSX, PSP, NDS, PCE, ARCADE, COMPUTER, FOUR, NGAGE }
 
     data class Sys(
         val alias: String,
@@ -105,6 +105,10 @@ object NativeSystems {
         Sys("n:arcadia", "amiarcadia", Pad.TWO),
         // RV-47: NeoCD's BIOS opens on its CD player; the player presses Start
         // for you (NativePlayerActivity.neoCdStart). CDs load fast with the hack.
+        // RV-47: N-Gage (EKA2L1). The core installs the NEM-4 firmware from
+        // system/eka2l1/firmware on first start and boots a game-card zip as is.
+        Sys("n:ngage", "eka2l1", Pad.NGAGE, keepArchive = true,
+            bios = listOf("eka2l1/data/roms/NEM-4/SYM.ROM=>eka2l1/firmware/SYM.ROM")),
         Sys("n:neogeocd", "neocd", Pad.ARCADE, mapOf("neocd_cdspeedhack" to "On", "neocd_loadskip" to "On"), bios = listOf("neocd/")),
         Sys("n:moto", "theodore", Pad.COMPUTER),
         Sys("n:cdtv", "puae", Pad.COMPUTER, mapOf("puae_model" to "CDTV"), bios = listOf("kick34005.CDTV", "kick34005.A500")),

@@ -181,7 +181,11 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
             }
             if (!offline) withContext(Dispatchers.IO) {
                 api.ensureBios(sysDir, cfg.optString("bios"))
-                for (b in system.bios) if (b.endsWith("/")) api.ensureBiosDir(sysDir, b.trimEnd('/')) else api.ensureBios(sysDir, b)
+                for (b in system.bios) when {
+                    b.contains("=>") -> api.ensureBiosAs(sysDir, b.substringBefore("=>"), b.substringAfter("=>"))
+                    b.endsWith("/") -> api.ensureBiosDir(sysDir, b.trimEnd('/'))
+                    else -> api.ensureBios(sysDir, b)
+                }
             }
             if (system.core == "ppsspp") withContext(Dispatchers.IO) { unpackAsset("native/PPSSPP.zip", sysDir, "PPSSPP/.rv-ok") }
             val file = cfg.optString("file")

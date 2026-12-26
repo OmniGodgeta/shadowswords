@@ -150,6 +150,19 @@ class RvApi(origin: String, private val auth: String, private val token: String)
         tmp.renameTo(out)
     }
 
+    /** One file from a server BIOS folder, saved under another name ("src=>dest"). */
+    fun ensureBiosAs(systemDir: File, src: String, dest: String) {
+        if (src.contains("..") || dest.contains("..")) return
+        val out = File(systemDir, dest)
+        if (out.exists() && out.length() > 0) return
+        out.parentFile?.mkdirs()
+        val c = open("$base/roms/bios/${path(src)}")
+        if (c.responseCode != 200) { c.disconnect(); return }
+        val tmp = File(out.parentFile, out.name + ".part")
+        c.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+        tmp.renameTo(out)
+    }
+
     /** A BIOS folder (MSX Machines, X68000 keropi, Neo Geo CD): the server lists it, each file is fetched once. */
     fun ensureBiosDir(systemDir: File, dir: String) {
         if (dir.isEmpty() || dir.contains("..")) return
