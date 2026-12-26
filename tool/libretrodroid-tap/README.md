@@ -11,3 +11,9 @@ oboe b15f5e39, libretro-common b0c348ea) plus `rvtap.cpp` and one line in
 and `rvtap.cpp` added to `add_library(libretrodroid SHARED ...)` in CMakeLists.txt.
 Built with NDK 28.2, CMake 3.22.1, `-DANDROID_STL=c++_static -DANDROID_PLATFORM=android-21`,
 `-DCMAKE_CXX_FLAGS="-include functional"`, then `llvm-strip --strip-unneeded`.
+
+## Patch 2: single-sample audio (app 1.8.1)
+`libretrodroid.cpp`: `callback_audio_sample` (a no-op that logged an error per sample) now fills a
+static buffer (`rvSingleBuf`, 8192 stereo frames) flushed through `handleAudioCallback` after each
+`core->retro_run()`. FreeIntv, O2EM, VecX and FreeChaF use that callback; without it they were silent
+and flooded logcat.
