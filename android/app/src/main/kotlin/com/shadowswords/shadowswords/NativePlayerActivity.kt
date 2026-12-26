@@ -49,7 +49,7 @@ import java.io.File
  * Why: the app's WebView ran Mario Kart 64 at ~37 fps on an S24 Ultra (its
  * in-process GPU path), where a native core runs at full speed.
  */
-class NativePlayerActivity : ComponentActivity() {
+class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
 
     companion object {
         const val EXTRA_CONFIG = "config"
@@ -271,7 +271,7 @@ class NativePlayerActivity : ComponentActivity() {
         val saveDir = File(filesDir, "libretro/saves").apply { mkdirs() }
         val data = GLRetroViewData(this).apply {
             coreFilePath = core
-            gameFilePath = bracketFree(rom).absolutePath
+            gameFilePath = bracketFree(rom).absolutePath.also { gamePath = it }
             systemDirectory = sysDir.absolutePath
             savesDirectory = saveDir.absolutePath
             variables = system.variables.map { Variable(it.key, it.value) }.toTypedArray()
@@ -308,6 +308,10 @@ class NativePlayerActivity : ComponentActivity() {
                     // Load the quick-resume state once the core is really running.
                     if (frames == 40 && enabledCheats().isNotEmpty()) launch { loadCheats(); applyCheats() }
                     if (frames == 90 && rewindOn()) startRewind()
+                    if (frames == 60 && guest == null && !offline) {
+                        Cheevos.listener = this@NativePlayerActivity
+                        cheevosOn = Cheevos.startGame(this@NativePlayerActivity, cfg.optString("sys"), gamePath)
+                    }
                     if (frames == 20) resumeState?.let { st ->
                         resumeState = null
                         launch(Dispatchers.IO) {
@@ -490,6 +494,9 @@ class NativePlayerActivity : ComponentActivity() {
             "Save and exit" to { exitGame() },
             "Screenshot" to { takeShot() },
             "Save slots…" to { showSlots() },
+            *(Cheevos.summary()?.takeIf { cheevosOn && it[1] > 0 }?.let { s ->
+                arrayOf("🏆 Achievements: ${s[0]} of ${s[1]}" to { toast("${s[2]} of ${s[3]} points in this game (RetroAchievements, softcore)"); retroView?.resumeGame(); Unit })
+            } ?: emptyArray()),
             "Cheats" to { showCheats() },
             (if (padVis?.shown == true) "Hide touch controls" else "Show touch controls") to { padVis?.let { it.forced = !it.shown }; retroView?.resumeGame(); Unit },
             "Controls…" to { showControls() },
@@ -814,6 +821,8 @@ class NativePlayerActivity : ComponentActivity() {
 
     override fun onDestroy() {
         stopRewind()
+        if (cheevosOn) { Cheevos.stopGame(); cheevosOn = false }
+        if (Cheevos.listener === this) Cheevos.listener = null
         netplay?.stop(); netplay = null
         guest?.stop(); guest = null
         if (current === this) current = null
@@ -848,6 +857,48 @@ class NativePlayerActivity : ComponentActivity() {
     }
 
     private var fast = false
+    // ---- RV-44: RetroAchievements ----
+    private var gamePath = ""
+    private var cheevosOn = false
+
+    override fun onGameLoaded(unlocked: Int, total: Int, error: String?) {
+        when {
+            error != null -> { Log.i(TAG, "achievements: $error"); if (!error.contains("Unknown game", true)) toast("RetroAchievements: $error") }
+            total > 0 -> toast("🏆 $unlocked of $total achievements · RetroAchievements")
+        }
+    }
+
+    override fun onUnlock(title: String, description: String, badgeUrl: String?, points: Int) =
+        banner("🏆 Achievement unlocked · $points pts", title, description, badgeUrl)
+
+    override fun onMastered(title: String, badgeUrl: String?) =
+        banner("👑 Game mastered", title, "Every achievement in this game, done.", badgeUrl)
+
+    private fun banner(head: String, title: String, line: String, badgeUrl: String?) {
+        val dp = resources.displayMetrics.density
+        val pic = android.widget.ImageView(this).apply { layoutParams = LinearLayout.LayoutParams((52 * dp).toInt(), (52 * dp).toInt()) }
+        val text = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding((12 * dp).toInt(), 0, 0, 0)
+            addView(TextView(context).apply { text = head; setTextColor(0xFFF0C36A.toInt()); textSize = 12f })
+            addView(TextView(context).apply { text = title; setTextColor(0xFFFFFFFF.toInt()); textSize = 16f; setTypeface(typeface, android.graphics.Typeface.BOLD) })
+            if (line.isNotEmpty()) addView(TextView(context).apply { text = line; setTextColor(0xCCFFFFFF.toInt()); textSize = 12f; maxLines = 2 })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            setPadding((12 * dp).toInt(), (10 * dp).toInt(), (16 * dp).toInt(), (10 * dp).toInt())
+            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 14 * dp; setColor(0xE6141018.toInt()); setStroke((1.5f * dp).toInt(), 0xFFE4B15A.toInt()) }
+            addView(pic); addView(text)
+            alpha = 0f; translationY = -40 * dp
+        }
+        root.addView(box, FrameLayout.LayoutParams((360 * dp).toInt(), -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (12 * dp).toInt() })
+        box.animate().alpha(1f).translationY(0f).setDuration(250).start()
+        box.postDelayed({ box.animate().alpha(0f).translationY(-40 * dp).setDuration(300).withEndAction { root.removeView(box) }.start() }, 4500)
+        if (badgeUrl != null) lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) { runCatching { java.net.URL(badgeUrl).openStream().use { android.graphics.BitmapFactory.decodeStream(it) } }.getOrNull() }
+            bmp?.let { pic.setImageBitmap(it) }
+        }
+    }
+
     // ---- RV-50: rewind, opt-in per game (off by default: it costs memory and a
     // little speed). A snapshot every 0.5 s in a ring kept under ~64 MB; holding
     // ◀◀ steps back one snapshot every 100 ms (5× real time).

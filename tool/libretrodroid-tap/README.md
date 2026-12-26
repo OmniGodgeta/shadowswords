@@ -23,3 +23,21 @@ and flooded logcat.
 `rvFrameTime`; `libretrodroid.cpp` `step()` calls it with the core's own reference frame time before
 each `retro_run()`, and `destroy()` clears it. The buildbot TIC-80 core refused to load any cart
 ("Cannot load game") without it.
+
+## Patch 4 — RetroAchievements (RV-44, app 1.8.5)
+
+`rvcheevos.cpp` (copy it next to `rvtap.cpp`) wires rcheevos' `rc_client`
+into LibretroDroid:
+
+- `environment.cpp` keeps a copy of `RETRO_ENVIRONMENT_SET_MEMORY_MAPS`.
+- `step()` calls `rvCheevosFrame()` after every `retro_run()`. `destroy()`
+  calls `rvCheevosCoreGone()` before unloading the core.
+- Web requests go up to Kotlin (`Cheevos.http`) and come back through
+  `Cheevos.nHttpDone`. Unlocks reach Kotlin through `Cheevos.onEvent`.
+- Softcore only, so quick resume, rewind and cheats keep working.
+
+rcheevos itself (MIT) is not in this repo. Download v12.5.0 from
+https://github.com/RetroAchievements/rcheevos/releases/tag/v12.5.0 and copy
+its `include/`, `src/` and `LICENSE` into `libretrodroid/src/main/cpp/rcheevos/`.
+`CMakeLists.txt` globs those sources (it leaves out raintegration) and defines
+`RC_CLIENT_SUPPORTS_HASH`.

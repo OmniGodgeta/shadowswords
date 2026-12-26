@@ -98,6 +98,15 @@ class MainActivity : FlutterActivity() {
                 }
                 "isTv" -> result.success(isTv(this))
                 // RV-43: games kept on the phone.
+                // RV-44: RetroAchievements sign-in (Settings).
+                "raStatus" -> result.success(Cheevos.displayName(this))
+                "raLogin" -> {
+                    val a = call.arguments as? Map<*, *>
+                    Cheevos.login(this, a?.get("user") as? String ?: "", a?.get("pass") as? String ?: "") { ok, msg ->
+                        result.success(mapOf("ok" to ok, "msg" to msg))
+                    }
+                }
+                "raLogout" -> { Cheevos.logout(this); result.success(null) }
                 "offlineList" -> result.success(org.json.JSONObject()
                     .put("games", OfflineStore.list(this)).put("bytes", OfflineStore.totalBytes(this)).toString())
                 "offlineRemove" -> {

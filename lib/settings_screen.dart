@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import 'achievements.dart';
+
 import 'ejs_cache.dart';
 import 'intro.dart';
 import 'offline_games.dart';
@@ -157,6 +159,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: const Text('Play kept games without the PC'),
             onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfflineGamesScreen())),
           ),
+          const RetroAchievementsTile(),
           SwitchListTile(
             title: const Text('Keep the screen on'),
             subtitle: const Text('Always, not just during games'),

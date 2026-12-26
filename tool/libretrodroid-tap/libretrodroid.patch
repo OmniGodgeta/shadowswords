@@ -1,3 +1,4 @@
+diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/audio.cpp libretrodroid/src/main/cpp/audio.cpp
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/audio.cpp	2026-05-24 04:44:44.000000000 -0400
 +++ libretrodroid/src/main/cpp/audio.cpp	2026-12-25 15:54:41.272430698 -0500
 @@ -21,6 +21,8 @@
@@ -17,19 +18,52 @@
  
      latencyTuner->tune();
  
+diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt libretrodroid/src/main/cpp/CMakeLists.txt
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-26 13:53:34.981889151 -0500
+@@ -21,7 +21,22 @@
+         libretro/libretro-common/time/rtime.c
+ )
+ 
++# RetroVerse patch 4: RetroAchievements (rcheevos, MIT) — copied into rcheevos/.
++set (RCHEEVOS_DIR rcheevos)
++file(GLOB RCHEEVOS_SRC
++        ${RCHEEVOS_DIR}/src/*.c
++        ${RCHEEVOS_DIR}/src/rapi/*.c
++        ${RCHEEVOS_DIR}/src/rcheevos/*.c
++        ${RCHEEVOS_DIR}/src/rhash/*.c)
++list(FILTER RCHEEVOS_SRC EXCLUDE REGEX ".*raintegration.*")
++include_directories(${RCHEEVOS_DIR}/include)
++include_directories(${RCHEEVOS_DIR}/src)
++add_definitions("-DRC_CLIENT_SUPPORTS_HASH -DRC_DISABLE_LUA")
++
+ add_library(libretrodroid SHARED
++        ${RCHEEVOS_SRC}
++        rvcheevos.cpp
++        rvtap.cpp
+         libretrodroidjni.h
+         libretrodroidjni.cpp
+         libretrodroid.h
+diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/environment.cpp libretrodroid/src/main/cpp/environment.cpp
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/environment.cpp	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/environment.cpp	2026-12-26 11:55:57.497063281 -0500
-@@ -31,6 +31,9 @@
++++ libretrodroid/src/main/cpp/environment.cpp	2026-12-26 13:53:34.981560547 -0500
+@@ -31,6 +31,15 @@
  #include "vfs/vfs.h"
  #include "microphone/microphoneinterface.h"
  
 +// RetroVerse patch 3 (see SET_FRAME_TIME_CALLBACK below).
 +struct retro_frame_time_callback rvFrameTime = { nullptr, 0 };
++// RetroVerse patch 4: the core's memory map, for RetroAchievements (rvcheevos.cpp).
++// Copied: the core only promises the pointer during the call.
++#include <vector>
++bool rvHasMemoryMap = false;
++struct retro_memory_map rvMemoryMap = { nullptr, 0 };
++static std::vector<struct retro_memory_descriptor> rvMemoryDescs;
 +
  void Environment::initialize(
      const std::string &requiredSystemDirectory,
      const std::string &requiredSavesDirectory,
-@@ -318,6 +321,14 @@
+@@ -318,6 +327,24 @@
              LOGD("Called RETRO_ENVIRONMENT_SET_CONTROLLER_INFO");
              return environment_handle_set_controller_info(static_cast<const struct retro_controller_info*>(data));
  
@@ -41,21 +75,35 @@
 +            rvFrameTime = *static_cast<const struct retro_frame_time_callback*>(data);
 +            return true;
 +
++        case RETRO_ENVIRONMENT_SET_MEMORY_MAPS: {
++            LOGD("Called RETRO_ENVIRONMENT_SET_MEMORY_MAPS");
++            if (data == nullptr) return false;
++            auto *m = static_cast<const struct retro_memory_map*>(data);
++            rvMemoryDescs.assign(m->descriptors, m->descriptors + m->num_descriptors);
++            rvMemoryMap = { rvMemoryDescs.data(), (unsigned) rvMemoryDescs.size() };
++            rvHasMemoryMap = true;
++            return true;
++        }
++
          case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
              LOGD("Called RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE");
              return false;
+diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/libretrodroid.cpp libretrodroid/src/main/cpp/libretrodroid.cpp
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/libretrodroid.cpp	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-26 11:56:01.961016137 -0500
-@@ -45,6 +45,8 @@
++++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-26 13:53:34.981777740 -0500
+@@ -45,6 +45,11 @@
  #include "errorcodes.h"
  #include "vfs/vfs.h"
  
 +extern struct retro_frame_time_callback rvFrameTime; // environment.cpp (patch 3)
++extern bool rvHasMemoryMap; extern struct retro_memory_map rvMemoryMap; // environment.cpp (patch 4)
++void rvCheevosFrame(void *(*data)(unsigned), size_t (*size)(unsigned)); // rvcheevos.cpp (patch 4)
++void rvCheevosCoreGone();
 +
  namespace libretrodroid {
  
  uintptr_t LibretroDroid::callback_get_current_framebuffer() {
-@@ -61,8 +63,21 @@
+@@ -61,8 +66,21 @@
      LibretroDroid::getInstance().handleVideoRefresh(data, width, height, pitch);
  }
  
@@ -78,15 +126,19 @@
  }
  
  size_t LibretroDroid::callback_set_audio_sample_batch(const int16_t *data, size_t frames) {
-@@ -415,6 +430,7 @@
+@@ -413,8 +431,11 @@
+         Environment::getInstance().getHwContextDestroy()();
+     }
  
++    rvCheevosCoreGone();
      core->retro_unload_game();
      core->retro_deinit();
 +    rvFrameTime = { nullptr, 0 }; // never call into an unloaded core
++    rvHasMemoryMap = false; rvMemoryMap = { nullptr, 0 };
  
      video = nullptr;
      core = nullptr;
-@@ -456,8 +472,11 @@
+@@ -456,8 +477,12 @@
          frames = std::min(requestedFrames, 2u);
      }
  
@@ -94,73 +146,9 @@
 +    for (size_t i = 0; i < frames * frameSpeed; i++) {
 +        if (rvFrameTime.callback) rvFrameTime.callback(rvFrameTime.reference);
          core->retro_run();
++        rvCheevosFrame(core->retro_get_memory_data, core->retro_get_memory_size);
 +    }
 +    rvFlushSingle();
  
      if (video && !video->rendersInVideoCallback()) {
          video->renderFrame();
---- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/rvtap.cpp	1969-12-31 19:00:00.000000000 -0500
-+++ libretrodroid/src/main/cpp/rvtap.cpp	2026-12-25 15:54:41.262097170 -0500
-@@ -0,0 +1,52 @@
-+// RetroVerse: copy of the game's mixed output audio for netplay hosting.
-+// Read from Java via com.shadowswords.shadowswords.AudioTap (JNI below).
-+#include <jni.h>
-+#include <atomic>
-+#include <mutex>
-+#include <vector>
-+#include <cstdint>
-+#include <algorithm>
-+
-+namespace rvtap {
-+static std::mutex mtx;
-+static std::vector<int16_t> ring(48000 * 2);   // ~1 s stereo
-+static size_t head = 0, count = 0;              // in samples
-+static std::atomic<bool> enabled{false};
-+static std::atomic<int> rate{48000};
-+
-+void push(const int16_t *data, int32_t frames, int32_t sampleRate) {
-+    if (!enabled.load(std::memory_order_relaxed)) return;
-+    rate.store(sampleRate, std::memory_order_relaxed);
-+    std::lock_guard<std::mutex> l(mtx);
-+    const size_t n = (size_t) frames * 2, cap = ring.size();
-+    for (size_t i = 0; i < n; i++) ring[(head + count + i) % cap] = data[i];
-+    count += n;
-+    if (count > cap) { head = (head + count - cap) % cap; count = cap; }
-+}
-+}
-+
-+extern "C" {
-+JNIEXPORT void JNICALL Java_com_shadowswords_shadowswords_AudioTap_enable(JNIEnv *, jclass, jboolean on) {
-+    std::lock_guard<std::mutex> l(rvtap::mtx);
-+    rvtap::head = 0; rvtap::count = 0;
-+    rvtap::enabled.store(on);
-+}
-+JNIEXPORT jint JNICALL Java_com_shadowswords_shadowswords_AudioTap_rate(JNIEnv *, jclass) {
-+    return rvtap::rate.load();
-+}
-+// Copies up to out.length samples (interleaved stereo int16); returns samples copied.
-+JNIEXPORT jint JNICALL Java_com_shadowswords_shadowswords_AudioTap_read(JNIEnv *env, jclass, jshortArray out) {
-+    const jsize want = env->GetArrayLength(out);
-+    std::vector<int16_t> tmp;
-+    {
-+        std::lock_guard<std::mutex> l(rvtap::mtx);
-+        size_t n = std::min((size_t) want, rvtap::count) & ~(size_t) 1;
-+        tmp.resize(n);
-+        const size_t cap = rvtap::ring.size();
-+        for (size_t i = 0; i < n; i++) tmp[i] = rvtap::ring[(rvtap::head + i) % cap];
-+        rvtap::head = (rvtap::head + n) % cap; rvtap::count -= n;
-+    }
-+    if (!tmp.empty()) env->SetShortArrayRegion(out, 0, (jsize) tmp.size(), tmp.data());
-+    return (jint) tmp.size();
-+}
-+}
---- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-25 15:54:41.272540967 -0500
-@@ -22,6 +22,7 @@
- )
- 
- add_library(libretrodroid SHARED
-+        rvtap.cpp
-         libretrodroidjni.h
-         libretrodroidjni.cpp
-         libretrodroid.h
