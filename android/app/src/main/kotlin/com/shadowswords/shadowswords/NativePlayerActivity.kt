@@ -278,13 +278,26 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
         return runCatching { rom.copyTo(out, overwrite = true) }.getOrDefault(rom)
     }
 
+    /** RV-45: a MAME command file (machine, BIOS path, boot script, media last). */
+    private fun mameCmd(spec: String, rom: File, sysDir: File): File {
+        val dir = File(cacheDir, "mame").apply { mkdirs() }
+        val game = bracketFree(rom).absolutePath.replace("\"", "")
+        val lua = File(dir, "boot.lua")
+        val pre = system.autotype?.let { "RV_TYPE = \"" + it.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r") + "\"\n" } ?: ""
+        lua.writeText(pre + assets.open("native/mame/keys.lua").bufferedReader().readText())
+        val (machine, media) = spec.split(" ", limit = 2)
+        return File(dir, "game.cmd").apply {
+            writeText("$machine -rompath \"${File(sysDir, "mame").absolutePath}\" -autoboot_script \"${lua.absolutePath}\" $media \"$game\"\n")
+        }
+    }
+
     private fun start(core: String, rom: File, srm: ByteArray?) {
         val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
         val saveDir = File(filesDir, "libretro/saves").apply { mkdirs() }
         ngageFresh = core.contains("eka2l1") && !File(sysDir, "eka2l1/devices.yml").exists()
         val data = GLRetroViewData(this).apply {
             coreFilePath = core
-            gameFilePath = bracketFree(rom).absolutePath.also { gamePath = it }
+            gameFilePath = (system.mame?.let { mameCmd(it, rom, sysDir) } ?: bracketFree(rom)).absolutePath.also { gamePath = it }
             systemDirectory = sysDir.absolutePath
             savesDirectory = saveDir.absolutePath
             variables = system.variables.map { Variable(it.key, it.value) }.toTypedArray()

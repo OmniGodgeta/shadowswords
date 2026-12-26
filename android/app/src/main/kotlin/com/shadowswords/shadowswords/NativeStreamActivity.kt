@@ -212,10 +212,10 @@ class NativeStreamActivity : ComponentActivity() {
     }
 
     // RV-48: H.265 gives the same picture for about half the data. Asked for
-    // only when the phone decodes it in hardware; frames say which codec they
-    // carry, so an H.264 answer still plays.
+    // only when the site says so (codec "h265") and the phone decodes it in
+    // hardware; frames say which codec they carry, so an H.264 answer still plays.
     private val hevc: Boolean by lazy {
-        cfg.optString("codec") != "h264" && runCatching {
+        cfg.optString("codec") == "h265" && runCatching {
             android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { ci ->
                 !ci.isEncoder && ci.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } &&
                     (Build.VERSION.SDK_INT < 29 || ci.isHardwareAccelerated)

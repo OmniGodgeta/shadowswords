@@ -14,7 +14,7 @@ import java.util.zip.ZipInputStream
  * with the browser player.
  */
 object NativeSystems {
-    enum class Pad { N64, SNES, GBA, TWO, GENESIS, PSX, PSP, NDS, PCE, ARCADE, COMPUTER, FOUR, NGAGE }
+    enum class Pad { N64, SNES, GBA, TWO, GENESIS, PSX, PSP, NDS, PCE, ARCADE, COMPUTER, FOUR, NGAGE, KEYS }
 
     data class Sys(
         val alias: String,
@@ -26,6 +26,9 @@ object NativeSystems {
         val keepArchive: Boolean = false,
         /** BIOS files (or whole folders, ending in "/") the core needs in its system dir. */
         val bios: List<String> = emptyList(),
+        /** RV-45: run through MAME: "machine -media" and text to type once booted. */
+        val mame: String? = null,
+        val autotype: String? = null,
     )
 
     private val n64Vars = mapOf(
@@ -35,6 +38,12 @@ object NativeSystems {
         "mupen64plus-BilinearMode" to "standard",
         "mupen64plus-EnableFBEmulation" to "True",
         "mupen64plus-pak1" to "memory",
+    )
+
+    private val mameVars = mapOf(
+        "mame_softlists_enable" to "disabled",
+        "mame_read_config" to "enabled",
+        "mame_throttle" to "disabled",
     )
 
     private val list = listOf(
@@ -109,6 +118,15 @@ object NativeSystems {
         // system/eka2l1/firmware on first start and boots a game-card zip as is.
         Sys("n:ngage", "eka2l1", Pad.NGAGE, keepArchive = true,
             bios = listOf("eka2l1/data/roms/NEM-4/SYM.ROM=>eka2l1/firmware/SYM.ROM")),
+        // RV-45: the last computers and handhelds, through MAME (downloaded on
+        // first use, ~110 MB, so the APK stays small). Machine ROMs go to system/mame.
+        Sys("n:oric", "mame", Pad.KEYS, mameVars, mame = "orica -cass", autotype = "CLOAD\"\"\r",
+            bios = listOf("orica.zip=>mame/orica.zip")),
+        Sys("n:coco", "mame", Pad.KEYS, mameVars, mame = "coco3 -cart", bios = listOf("coco3.zip=>mame/coco3.zip")),
+        Sys("n:vsmile", "mame", Pad.FOUR, mameVars, mame = "vsmile -cart", bios = listOf("vsmile.zip=>mame/vsmile.zip")),
+        Sys("n:crvision", "mame", Pad.TWO, mameVars, mame = "crvision -cart", bios = listOf("crvision.zip=>mame/crvision.zip")),
+        Sys("n:gmaster", "mame", Pad.TWO, mameVars, mame = "gmaster -cart", bios = listOf("gmaster.zip=>mame/gmaster.zip")),
+        Sys("n:advision", "mame", Pad.FOUR, mameVars, mame = "advision -cart", bios = listOf("advision.zip=>mame/advision.zip")),
         Sys("n:neogeocd", "neocd", Pad.ARCADE, mapOf("neocd_cdspeedhack" to "On", "neocd_loadskip" to "On"), bios = listOf("neocd/")),
         Sys("n:moto", "theodore", Pad.COMPUTER),
         Sys("n:cdtv", "puae", Pad.COMPUTER, mapOf("puae_model" to "CDTV"), bios = listOf("kick34005.CDTV", "kick34005.A500")),
@@ -139,7 +157,15 @@ object NativeCores {
         conn.connectTimeout = 15000; conn.readTimeout = 60000
         if (conn.responseCode != 200) throw IllegalStateException("emulator download failed (${conn.responseCode})")
         val tmp = File(dir, "$so.part")
-        ZipInputStream(conn.inputStream.buffered()).use { zip ->
+        val total = conn.contentLengthLong
+        var got = 0L; var shown = -1L
+        val counted = object : java.io.FilterInputStream(conn.inputStream) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { n ->
+                if (n > 0) { got += n; val pct = if (total > 0) got * 100 / total else got / 1048576
+                    if (pct != shown) { shown = pct; status(if (total > 0) "Downloading the emulator (first time only)… $pct%" else "Downloading the emulator (first time only)… $pct MB") } }
+            }
+        }
+        ZipInputStream(counted.buffered()).use { zip ->
             var e = zip.nextEntry
             while (e != null && !e.name.endsWith(".so")) e = zip.nextEntry
             if (e == null) throw IllegalStateException("emulator download was empty")

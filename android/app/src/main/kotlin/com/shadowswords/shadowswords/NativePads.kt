@@ -72,6 +72,9 @@ object NativePads {
         // EKA2L1: A = OK, B = 5, Y = 7, X = 0, L/R = soft keys, L2/R2 = * #, Start = call, Select = C.
         NativeSystems.Pad.NGAGE -> Layout(listOf(A to "OK", X to "0", Y to "7", B to "5"), l1 = "◀", l2 = "*", r1 = "▶", r2 = "#",
             select = "C", start = "CALL")
+        // MAME computers: keys.lua holds these keys while the button is down.
+        NativeSystems.Pad.KEYS -> Layout(listOf(A to "RET", X to "X", Y to "Z", B to "SPACE"), l1 = "1", r1 = "2",
+            select = "ESC", start = "RET", stickExtra = true)
         NativeSystems.Pad.COMPUTER -> Layout(listOf(A to "A", X to "X", Y to "Y", B to "FIRE"), l1 = "L", r1 = "R", select = "KEYS", stickExtra = true)
     }
 
