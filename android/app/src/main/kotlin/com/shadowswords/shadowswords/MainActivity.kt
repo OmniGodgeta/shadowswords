@@ -96,6 +96,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
+                "isTv" -> result.success(isTv(this))
                 // RV-43: games kept on the phone.
                 "offlineList" -> result.success(org.json.JSONObject()
                     .put("games", OfflineStore.list(this)).put("bytes", OfflineStore.totalBytes(this)).toString())
@@ -452,4 +453,11 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+}
+
+/** Android TV / Google TV (leanback UI mode, or no touchscreen at all). */
+fun isTv(ctx: android.content.Context): Boolean {
+    val um = ctx.getSystemService(android.content.Context.UI_MODE_SERVICE) as? android.app.UiModeManager
+    return um?.currentModeType == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION ||
+        !ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
 }

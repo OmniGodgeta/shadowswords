@@ -134,6 +134,9 @@ object NativePads {
     }
     private var hapticNow = com.swordfish.radialgamepad.library.haptics.HapticConfig.PRESS
 
+    /** No touchscreen (TV boxes): touch pads are useless, never show them. */
+    fun noTouch(ctx: android.content.Context) = !ctx.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_TOUCHSCREEN)
+
     /** A physical gamepad/joystick (Bluetooth or USB) is connected. */
     fun gamepadConnected(): Boolean = android.view.InputDevice.getDeviceIds().any { id ->
         val d = android.view.InputDevice.getDevice(id) ?: return@any false
@@ -162,7 +165,7 @@ object NativePads {
             views.forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
         }
         fun apply() {
-            val show = forced ?: !gamepadConnected()
+            val show = if (noTouch(act)) false else forced ?: !gamepadConnected()
             views.forEach { it.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE }
         }
         override fun onInputDeviceAdded(id: Int) = apply()

@@ -275,15 +275,28 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
     logEvent('wake-on-lan: ${err ?? 'sent'}');
   }
 
+  static const _kUserAgent = 'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36 '
+      'ShadowSwordsApp';
+
+  // RV-46: on a TV (Android TV / Google TV) the site switches to its
+  // remote-and-controller layout; it reads " RetroVerseTV" in the user agent.
+  Future<void> _firstLoad() async {
+    try {
+      final tv = await _native.invokeMethod<bool>('isTv') ?? false;
+      if (tv) {
+        logEvent('tv mode');
+        await _controller.setUserAgent('$_kUserAgent RetroVerseTV');
+      }
+    } catch (_) {}
+    await _controller.loadRequest(Uri.parse(settings.siteUrl));
+  }
+
   void _initWebView() {
     _controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(const Color(0xFF0B0B0F))
-      ..setUserAgent(
-        'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36 '
-        'ShadowSwordsApp',
-      )
+      ..setUserAgent(_kUserAgent)
       ..addJavaScriptChannel(
         'SSExternal',
         onMessageReceived: (msg) => _openExternal(msg.message),
@@ -465,8 +478,8 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
             }
           },
         ),
-      )
-      ..loadRequest(Uri.parse(settings.siteUrl));
+      );
+    _firstLoad();
     // Netplay voice chat calls getUserMedia inside the WebView. Android's
     // WebView refuses it unless the app grants the permission request; grant
     // audio (and camera) capture here. The Android RECORD_AUDIO runtime grant
