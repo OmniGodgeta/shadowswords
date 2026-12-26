@@ -1,0 +1,117 @@
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/audio.cpp	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/audio.cpp	2026-12-25 15:54:41.272430698 -0500
+@@ -21,6 +21,8 @@
+ #include <cmath>
+ #include <memory>
+ 
++namespace rvtap { void push(const int16_t *data, int32_t frames, int32_t sampleRate); }
++
+ namespace libretrodroid {
+ 
+ Audio::Audio(int32_t sampleRate, double refreshRate, bool preferLowLatencyAudio) {
+@@ -119,6 +121,7 @@
+ 
+     auto outputArray = reinterpret_cast<int16_t *>(audioData);
+     resampler.resample(temporaryAudioBuffer.get(), currentFramesToSubmit, outputArray, numFrames);
++    rvtap::push(outputArray, numFrames, oboeStream->getSampleRate());
+ 
+     latencyTuner->tune();
+ 
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-25 15:54:41.272540967 -0500
+@@ -22,6 +22,7 @@
+ )
+ 
+ add_library(libretrodroid SHARED
++        rvtap.cpp
+         libretrodroidjni.h
+         libretrodroidjni.cpp
+         libretrodroid.h
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/libretrodroid.cpp	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-25 22:09:23.840960854 -0500
+@@ -61,8 +61,21 @@
+     LibretroDroid::getInstance().handleVideoRefresh(data, width, height, pitch);
+ }
+ 
++// RetroVerse patch: cores that send audio one sample at a time (FreeIntv,
++// O2EM, VecX, FreeChaF...) were silent and logged an error per sample. Collect
++// the samples and hand them on as one batch after each frame.
++static int16_t rvSingleBuf[2 * 8192];
++static size_t rvSingleFrames = 0;
++static void rvFlushSingle() {
++    if (rvSingleFrames == 0) return;
++    LibretroDroid::getInstance().handleAudioCallback(rvSingleBuf, rvSingleFrames);
++    rvSingleFrames = 0;
++}
+ void LibretroDroid::callback_audio_sample(int16_t left, int16_t right) {
+-    LOGE("callback audio sample (left, right) has been called");
++    if (rvSingleFrames >= 8192) rvFlushSingle();
++    rvSingleBuf[2 * rvSingleFrames] = left;
++    rvSingleBuf[2 * rvSingleFrames + 1] = right;
++    rvSingleFrames++;
+ }
+ 
+ size_t LibretroDroid::callback_set_audio_sample_batch(const int16_t *data, size_t frames) {
+@@ -458,6 +471,7 @@
+ 
+     for (size_t i = 0; i < frames * frameSpeed; i++)
+         core->retro_run();
++        rvFlushSingle();
+ 
+     if (video && !video->rendersInVideoCallback()) {
+         video->renderFrame();
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/rvtap.cpp	1969-12-31 19:00:00.000000000 -0500
++++ libretrodroid/src/main/cpp/rvtap.cpp	2026-12-25 15:54:41.262097170 -0500
+@@ -0,0 +1,52 @@
++// RetroVerse: copy of the game's mixed output audio for netplay hosting.
++// Read from Java via com.shadowswords.shadowswords.AudioTap (JNI below).
++#include <jni.h>
++#include <atomic>
++#include <mutex>
++#include <vector>
++#include <cstdint>
++#include <algorithm>
++
++namespace rvtap {
++static std::mutex mtx;
++static std::vector<int16_t> ring(48000 * 2);   // ~1 s stereo
++static size_t head = 0, count = 0;              // in samples
++static std::atomic<bool> enabled{false};
++static std::atomic<int> rate{48000};
++
++void push(const int16_t *data, int32_t frames, int32_t sampleRate) {
++    if (!enabled.load(std::memory_order_relaxed)) return;
++    rate.store(sampleRate, std::memory_order_relaxed);
++    std::lock_guard<std::mutex> l(mtx);
++    const size_t n = (size_t) frames * 2, cap = ring.size();
++    for (size_t i = 0; i < n; i++) ring[(head + count + i) % cap] = data[i];
++    count += n;
++    if (count > cap) { head = (head + count - cap) % cap; count = cap; }
++}
++}
++
++extern "C" {
++JNIEXPORT void JNICALL Java_com_shadowswords_shadowswords_AudioTap_enable(JNIEnv *, jclass, jboolean on) {
++    std::lock_guard<std::mutex> l(rvtap::mtx);
++    rvtap::head = 0; rvtap::count = 0;
++    rvtap::enabled.store(on);
++}
++JNIEXPORT jint JNICALL Java_com_shadowswords_shadowswords_AudioTap_rate(JNIEnv *, jclass) {
++    return rvtap::rate.load();
++}
++// Copies up to out.length samples (interleaved stereo int16); returns samples copied.
++JNIEXPORT jint JNICALL Java_com_shadowswords_shadowswords_AudioTap_read(JNIEnv *env, jclass, jshortArray out) {
++    const jsize want = env->GetArrayLength(out);
++    std::vector<int16_t> tmp;
++    {
++        std::lock_guard<std::mutex> l(rvtap::mtx);
++        size_t n = std::min((size_t) want, rvtap::count) & ~(size_t) 1;
++        tmp.resize(n);
++        const size_t cap = rvtap::ring.size();
++        for (size_t i = 0; i < n; i++) tmp[i] = rvtap::ring[(rvtap::head + i) % cap];
++        rvtap::head = (rvtap::head + n) % cap; rvtap::count -= n;
++    }
++    if (!tmp.empty()) env->SetShortArrayRegion(out, 0, (jsize) tmp.size(), tmp.data());
++    return (jint) tmp.size();
++}
++}
