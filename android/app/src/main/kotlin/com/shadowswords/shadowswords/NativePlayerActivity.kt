@@ -425,6 +425,7 @@ class NativePlayerActivity : ComponentActivity() {
         val disks = runCatching { retroView?.getAvailableDisks() ?: 0 }.getOrDefault(0)
         val items = mutableListOf<Pair<String, () -> Unit>>(
             "Keep playing" to { retroView?.resumeGame(); Unit },
+            "Screenshot" to { takeShot() },
             "Cheats" to { showCheats() },
         )
         if (disks > 1) items += "Change disc (now ${runCatching { retroView!!.getCurrentDisk() + 1 }.getOrDefault(1)} of $disks)" to { changeDisc(disks) }
@@ -471,6 +472,20 @@ class NativePlayerActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_TEXT, "Play ${cfg.optString("title", "a game")} with me in RetroVerse: $link")
         runCatching { startActivity(Intent.createChooser(send, "Invite players")) }
         toast("Room $room is open. Players join from the invite.")
+    }
+
+    private fun takeShot() {
+        val v = retroView ?: return
+        Shots.capture(v) { jpeg ->
+            v.resumeGame()
+            if (jpeg == null) { toast("Couldn't capture the screen"); return@capture }
+            lifecycleScope.launch {
+                val err = withContext(Dispatchers.IO) {
+                    Shots.upload(cfg.optString("origin"), cfg.optString("auth"), cfg.optString("sys"), cfg.optString("file"), cfg.optString("title"), jpeg)
+                }
+                toast(err ?: "📷 Screenshot saved to your gallery")
+            }
+        }
     }
 
     private fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()

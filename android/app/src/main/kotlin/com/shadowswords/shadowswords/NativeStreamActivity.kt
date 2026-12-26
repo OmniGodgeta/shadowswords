@@ -409,11 +409,27 @@ class NativeStreamActivity : ComponentActivity() {
     // ---- exit ----
     private fun askExit() {
         val owner = cfg.optBoolean("owner", true)
-        val items = if (owner) arrayOf("Keep playing", "Leave (the game keeps running on the PC)", "Stop the game") else arrayOf("Keep playing", "Leave")
+        val items = if (owner) arrayOf("Keep playing", "Screenshot", "Leave (the game keeps running on the PC)", "Stop the game") else arrayOf("Keep playing", "Screenshot", "Leave")
         AlertDialog.Builder(this).setTitle(cfg.optString("title", "Stream"))
-            .setItems(items) { _, w -> when (w) { 1 -> finishWith("left"); 2 -> finishWith("stop") } }
+            .setItems(items) { _, w -> when (w) { 1 -> takeShot(); 2 -> finishWith("left"); 3 -> finishWith("stop") } }
             .show()
     }
+
+    private fun takeShot() {
+        if (frames == 0) { toast("No picture yet"); return }
+        Shots.capture(surface) { jpeg ->
+            if (jpeg == null) { toast("Couldn't capture the screen"); return@capture }
+            val origin = runCatching { URL(cfg.getString("url")).let { "${it.protocol}://${it.authority}" } }.getOrDefault("")
+            lifecycleScope.launch {
+                val err = withContext(Dispatchers.IO) {
+                    Shots.upload(origin, cfg.optString("auth"), cfg.optString("sys"), cfg.optString("file"), cfg.optString("title"), jpeg)
+                }
+                toast(err ?: "📷 Screenshot saved to your gallery")
+            }
+        }
+    }
+
+    private fun toast(msg: String) = android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show()
 
     private var fails = 0
     /** Never got a picture: let the site fall back to its web stream page. */
