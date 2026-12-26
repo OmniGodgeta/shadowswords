@@ -1039,6 +1039,7 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
           .timeout(const Duration(seconds: 8));
       final elapsed = DateTime.now().difference(start).inMilliseconds;
       final healthy = resp.statusCode == 200;
+      if (!healthy) _startupUnreachable();
       if (healthy != _probeLastHealthy) {
         logEvent('health probe: ${healthy ? 'recovered' : 'failed'} (${elapsed}ms)');
         if (healthy && _hasError) {
@@ -1048,11 +1049,26 @@ class _WebShellState extends State<WebShell> with WidgetsBindingObserver {
       }
     } catch (e) {
       final elapsed = DateTime.now().difference(start).inMilliseconds;
+      _startupUnreachable();
       if (_probeLastHealthy) {
         logEvent('health probe: failed ($e, ${elapsed}ms)');
         _probeLastHealthy = false;
       }
     }
+  }
+
+  // With no network the site's service worker can leave the first load
+  // hanging on a blank page with no error event, so the "can't reach" screen
+  // (and its "Games on this phone") never appeared. If the PC doesn't answer
+  // before the first page has finished, show that screen ourselves.
+  void _startupUnreachable() {
+    if (_firstLoadDone || _hasError || !mounted) return;
+    logEvent('first load: PC not answering, showing the offline screen');
+    setState(() {
+      _hasError = true;
+      _loading = false;
+    });
+    _runDiagnosis();
   }
 
   Future<void> _runDiagnosis() async {

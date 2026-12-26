@@ -15,7 +15,7 @@ class OfflineGamesScreen extends StatefulWidget {
   State<OfflineGamesScreen> createState() => _OfflineGamesScreenState();
 }
 
-class _OfflineGamesScreenState extends State<OfflineGamesScreen> {
+class _OfflineGamesScreenState extends State<OfflineGamesScreen> with WidgetsBindingObserver {
   List<Map<String, dynamic>> _games = [];
   int _bytes = 0;
   bool _loading = true;
@@ -23,7 +23,20 @@ class _OfflineGamesScreenState extends State<OfflineGamesScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Back from a game: its saves may now be waiting to upload.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) _load();
   }
 
   Future<void> _load() async {
@@ -50,8 +63,6 @@ class _OfflineGamesScreenState extends State<OfflineGamesScreen> {
 
   Future<void> _play(Map<String, dynamic> g) async {
     await _native.invokeMethod('offlinePlay', {'sys': g['sys'], 'file': g['file']});
-    // Saves may have changed (pending upload badge).
-    Future.delayed(const Duration(seconds: 2), () { if (mounted) _load(); });
   }
 
   Future<void> _remove(Map<String, dynamic> g) async {
