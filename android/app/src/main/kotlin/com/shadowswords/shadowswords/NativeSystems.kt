@@ -103,6 +103,9 @@ object NativeSystems {
         Sys("n:apple2", "applewin", Pad.COMPUTER, mapOf("applewin_machine" to "Apple //e (enhanced)",
             "applewin_slot4" to "Mockingboard C", "applewin_video_mode" to "Color TV")),
         Sys("n:arcadia", "amiarcadia", Pad.TWO),
+        // RV-47: NeoCD's BIOS opens on its CD player; the player presses Start
+        // for you (NativePlayerActivity.neoCdStart). CDs load fast with the hack.
+        Sys("n:neogeocd", "neocd", Pad.ARCADE, mapOf("neocd_cdspeedhack" to "On", "neocd_loadskip" to "On"), bios = listOf("neocd/")),
         Sys("n:moto", "theodore", Pad.COMPUTER),
         Sys("n:cdtv", "puae", Pad.COMPUTER, mapOf("puae_model" to "CDTV"), bios = listOf("kick34005.CDTV", "kick34005.A500")),
         Sys("n:megadrivejp", "genesis_plus_gx", Pad.GENESIS),

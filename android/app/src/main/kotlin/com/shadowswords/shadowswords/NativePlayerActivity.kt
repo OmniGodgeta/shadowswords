@@ -308,12 +308,13 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
                     // Load the quick-resume state once the core is really running.
                     if (frames == 40 && enabledCheats().isNotEmpty()) launch { loadCheats(); applyCheats() }
                     if (frames == 90 && rewindOn()) startRewind()
+                    if (system.core == "neocd" && frames in NEOCD_START) neoCdStart(frames)
                     if (frames == 60 && guest == null && !offline) {
                         Cheevos.listener = this@NativePlayerActivity
                         cheevosOn = Cheevos.startGame(this@NativePlayerActivity, cfg.optString("sys"), gamePath)
                     }
                     if (frames == 20) resumeState?.let { st ->
-                        resumeState = null
+                        resumeState = null; resumed = true
                         launch(Dispatchers.IO) {
                             val ok = try { view.unserializeState(st) } catch (e: Exception) { false }
                             Log.i(TAG, "resume state ${st.size} bytes ok=$ok")
@@ -857,6 +858,17 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
     }
 
     private var fast = false
+    // ---- RV-47: Neo Geo CD boots to the BIOS CD player; "PUSH START BUTTON"
+    // boots the disc. Tap Start for the player a few times while it settles
+    // (harmless once the game runs: Start on a title screen just starts it).
+    private var resumed = false
+    private val NEOCD_START = setOf(300, 306) // one press: more would skip the title screen
+    private fun neoCdStart(f: Int) {
+        if (resumed) return // continuing mid-game: Start would pause it
+        sendKey(if (f % 300 == 0) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_START)
+        if (f == 300) Log.i(TAG, "neocd: pressing Start at the CD player")
+    }
+
     // ---- RV-44: RetroAchievements ----
     private var gamePath = ""
     private var cheevosOn = false
