@@ -425,12 +425,13 @@ class NativePlayerActivity : ComponentActivity() {
         val disks = runCatching { retroView?.getAvailableDisks() ?: 0 }.getOrDefault(0)
         val items = mutableListOf<Pair<String, () -> Unit>>(
             "Keep playing" to { retroView?.resumeGame(); Unit },
+            "Save and exit" to { exitGame() },
             "Screenshot" to { takeShot() },
             "Cheats" to { showCheats() },
         )
+        if (netplay == null) items += (if (fast) "Normal speed" else "Fast forward (2×)") to { toggleFast() }
         if (disks > 1) items += "Change disc (now ${runCatching { retroView!!.getCurrentDisk() + 1 }.getOrDefault(1)} of $disks)" to { changeDisc(disks) }
-        items += (if (netplay == null) "Invite players (multiplayer)" else "Share the invite again") to { invitePlayers() }
-        items += "Save and exit" to { exitGame() }
+        items += (if (netplay == null) "Invite players (multiplayer)" else "Share the invite again") to { retroView?.resumeGame(); invitePlayers() }
         AlertDialog.Builder(this)
             .setTitle(cfg.optString("title", "Game"))
             .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
@@ -458,6 +459,7 @@ class NativePlayerActivity : ComponentActivity() {
 
     private fun openRoom(withAudio: Boolean) {
         if (netplay != null) return
+        if (fast) { fast = false; retroView?.frameSpeed = 1 } // guests need real-time frames
         toast(if (withAudio) "Opening a room…" else "Opening a room (friends won't hear the game)…")
         val n = NativeNetplay(this, withAudio, api, { retroView }, cfg) { msg -> runOnUiThread { toast(msg) } }
         netplay = n
@@ -536,9 +538,30 @@ class NativePlayerActivity : ComponentActivity() {
         finish()
     }
 
-    // GLRetroView observes the lifecycle; these are no-op helpers for pausing
-    // around the exit dialog.
-    // frameSpeed = 0 hangs LibretroDroid's audio-paced frame loop; only mute.
-    private fun GLRetroView.pauseGame() { }
-    private fun GLRetroView.resumeGame() { }
+    // Pause around menus: stop the render loop (each frame runs the core) and
+    // the audio stream. Queued events (save states, disc swaps) still run on
+    // the GL thread while paused. frameSpeed = 0 would hang LibretroDroid's
+    // audio-paced loop, so it isn't used. Rooms keep running for the guests.
+    private var paused = false
+    private fun GLRetroView.pauseGame() {
+        if (paused || netplay != null) return
+        paused = true
+        renderMode = android.opengl.GLSurfaceView.RENDERMODE_WHEN_DIRTY
+        queueEvent { runCatching { com.swordfish.libretrodroid.LibretroDroid.pause() } }
+    }
+    private fun GLRetroView.resumeGame() {
+        if (!paused) return
+        paused = false
+        queueEvent { runCatching { com.swordfish.libretrodroid.LibretroDroid.resume() } }
+        renderMode = android.opengl.GLSurfaceView.RENDERMODE_CONTINUOUSLY
+    }
+
+    private var fast = false
+    private fun toggleFast() {
+        val v = retroView ?: return
+        fast = !fast
+        v.frameSpeed = if (fast) 2 else 1
+        v.resumeGame()
+        toast(if (fast) "⏩ Fast forward on (2×)" else "Normal speed")
+    }
 }
