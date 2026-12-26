@@ -250,7 +250,7 @@ class NativePlayerActivity : ComponentActivity() {
             savesDirectory = saveDir.absolutePath
             variables = system.variables.map { Variable(it.key, it.value) }.toTypedArray()
             saveRAMState = srm
-            shader = ShaderConfig.Default
+            shader = shaderFor(screenFilter())
             rumbleEventsEnabled = false
             preferLowLatencyAudio = true
         }
@@ -440,6 +440,7 @@ class NativePlayerActivity : ComponentActivity() {
             "Save and exit" to { exitGame() },
             "Screenshot" to { takeShot() },
             "Cheats" to { showCheats() },
+            "Screen filter: ${FILTERS.firstOrNull { it.first == screenFilter() }?.second ?: "Smooth"}" to { chooseFilter() },
         )
         if (netplay == null) items += (if (fast) "Normal speed" else "Fast forward (2×)") to { toggleFast() }
         if (disks > 1) items += "Change disc (now ${runCatching { retroView!!.getCurrentDisk() + 1 }.getOrDefault(1)} of $disks)" to { changeDisc(disks) }
@@ -486,6 +487,30 @@ class NativePlayerActivity : ComponentActivity() {
             .putExtra(Intent.EXTRA_TEXT, "Play ${cfg.optString("title", "a game")} with me in RetroVerse: $link")
         runCatching { startActivity(Intent.createChooser(send, "Invite players")) }
         toast("Room $room is open. Players join from the invite.")
+    }
+
+    // Screen filters built into LibretroDroid, remembered per console.
+    private val FILTERS = listOf("default" to "Smooth", "sharp" to "Sharp pixels", "crt" to "CRT TV", "lcd" to "Handheld LCD", "cut" to "Smart upscale")
+    private fun filterPrefs() = getSharedPreferences("rv-screen", MODE_PRIVATE)
+    private fun screenFilter(): String = filterPrefs().getString(cfg.optString("sys"), "default") ?: "default"
+    private fun shaderFor(id: String): ShaderConfig = when (id) {
+        "sharp" -> ShaderConfig.Sharp
+        "crt" -> ShaderConfig.CRT
+        "lcd" -> ShaderConfig.LCD
+        "cut" -> ShaderConfig.CUT2()
+        else -> ShaderConfig.Default
+    }
+    private fun chooseFilter() {
+        val cur = FILTERS.indexOfFirst { it.first == screenFilter() }.coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle("Screen filter")
+            .setSingleChoiceItems(FILTERS.map { it.second }.toTypedArray(), cur) { d, w ->
+                val id = FILTERS[w].first
+                filterPrefs().edit().putString(cfg.optString("sys"), id).apply()
+                retroView?.shader = shaderFor(id)
+                d.dismiss(); retroView?.resumeGame()
+            }
+            .setOnCancelListener { retroView?.resumeGame() }
+            .show()
     }
 
     private fun takeShot() {
