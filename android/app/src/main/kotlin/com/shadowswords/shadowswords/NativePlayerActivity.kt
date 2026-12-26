@@ -1,5 +1,13 @@
 package com.shadowswords.shadowswords
 
+import android.os.Looper
+
+import android.os.Handler
+
+import android.view.PixelCopy
+
+import android.graphics.Bitmap
+
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
@@ -273,6 +281,7 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
     private fun start(core: String, rom: File, srm: ByteArray?) {
         val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
         val saveDir = File(filesDir, "libretro/saves").apply { mkdirs() }
+        ngageFresh = core.contains("eka2l1") && !File(sysDir, "eka2l1/devices.yml").exists()
         val data = GLRetroViewData(this).apply {
             coreFilePath = core
             gameFilePath = bracketFree(rom).absolutePath.also { gamePath = it }
@@ -312,7 +321,10 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
                     // Load the quick-resume state once the core is really running.
                     if (frames == 40 && enabledCheats().isNotEmpty()) launch { loadCheats(); applyCheats() }
                     if (frames == 90 && rewindOn()) startRewind()
-                    if (system.core == "neocd" && frames in NEOCD_START) neoCdStart(frames)
+                    if (system.core == "neocd") neoCdTick(frames)
+                    // EKA2L1 installs the N-Gage firmware on its first start but
+                    // can't install the game card in that same session: start once more.
+                    if (frames == 120 && ngageFresh) { ngageFresh = false; toast("N-Gage is set up. Starting the game…"); recreate() }
                     if (frames == 60 && guest == null && !offline) {
                         Cheevos.listener = this@NativePlayerActivity
                         cheevosOn = Cheevos.startGame(this@NativePlayerActivity, cfg.optString("sys"), gamePath)
@@ -862,15 +874,45 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
     }
 
     private var fast = false
-    // ---- RV-47: Neo Geo CD boots to the BIOS CD player; "PUSH START BUTTON"
-    // boots the disc. Tap Start for the player a few times while it settles
-    // (harmless once the game runs: Start on a title screen just starts it).
+    // ---- RV-47: Neo Geo CD boots to the BIOS CD player; "PUSH START BUTTON" boots the disc.
     private var resumed = false
-    private val NEOCD_START = setOf(300, 306) // one press: more would skip the title screen
-    private fun neoCdStart(f: Int) {
-        if (resumed) return // continuing mid-game: Start would pause it
-        sendKey(if (f % 300 == 0) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_START)
-        if (f == 300) Log.i(TAG, "neocd: pressing Start at the CD player")
+    private var ngageFresh = false
+    // When the CD player is ready for Start varies by disc, so watch the
+    // picture instead of guessing: the first bright frame is the player; while
+    // the screen still looks like it, press Start every 2 s; stop once it changes.
+    private var ncdRef: IntArray? = null
+    private var ncdDone = false
+    private var ncdUpAt = -1
+    private fun neoCdTick(f: Int) {
+        if (f == ncdUpAt) sendKey(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BUTTON_START)
+        if (resumed || ncdDone || f < 60 || f % 120 != 0) return
+        if (f > 3600) { ncdDone = true; return }
+        thumb { px ->
+            if (px == null || ncdDone) return@thumb
+            val ref = ncdRef
+            if (ref == null) {
+                if (px.map { (Color.red(it) + Color.green(it) + Color.blue(it)) / 3 }.average() > 30) ncdRef = px
+                return@thumb
+            }
+            val diff = px.indices.sumOf { i ->
+                (Math.abs(Color.red(px[i]) - Color.red(ref[i])) + Math.abs(Color.green(px[i]) - Color.green(ref[i])) +
+                    Math.abs(Color.blue(px[i]) - Color.blue(ref[i]))) / 3
+            } / px.size
+            if (diff < 14) {
+                sendKey(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BUTTON_START); ncdUpAt = frames + 6
+                Log.i(TAG, "neocd: CD player still up (diff $diff), pressing Start")
+            } else { ncdDone = true; Log.i(TAG, "neocd: disc booting (diff $diff)") }
+        }
+    }
+    private fun thumb(cb: (IntArray?) -> Unit) {
+        val v = retroView ?: return cb(null)
+        val b = Bitmap.createBitmap(32, 18, Bitmap.Config.ARGB_8888)
+        runCatching {
+            PixelCopy.request(v, b, { r ->
+                val px = if (r == PixelCopy.SUCCESS) IntArray(32 * 18).also { b.getPixels(it, 0, 32, 0, 0, 32, 18) } else null
+                b.recycle(); cb(px)
+            }, Handler(Looper.getMainLooper()))
+        }.onFailure { b.recycle(); cb(null) }
     }
 
     // ---- RV-44: RetroAchievements ----

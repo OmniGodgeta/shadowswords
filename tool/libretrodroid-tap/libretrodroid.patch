@@ -1,6 +1,6 @@
 diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/audio.cpp libretrodroid/src/main/cpp/audio.cpp
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/audio.cpp	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/audio.cpp	2026-12-25 15:54:41.272430698 -0500
++++ libretrodroid/src/main/cpp/audio.cpp	2026-12-26 18:27:25.186257420 -0500
 @@ -21,6 +21,8 @@
  #include <cmath>
  #include <memory>
@@ -20,7 +20,7 @@ diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '
  
 diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt libretrodroid/src/main/cpp/CMakeLists.txt
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-26 13:53:34.981889151 -0500
++++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-26 18:27:25.186205539 -0500
 @@ -21,7 +21,22 @@
          libretro/libretro-common/time/rtime.c
  )
@@ -46,7 +46,7 @@ diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '
          libretrodroid.h
 diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/environment.cpp libretrodroid/src/main/cpp/environment.cpp
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/environment.cpp	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/environment.cpp	2026-12-26 13:53:34.981560547 -0500
++++ libretrodroid/src/main/cpp/environment.cpp	2026-12-26 18:27:25.186356568 -0500
 @@ -31,6 +31,15 @@
  #include "vfs/vfs.h"
  #include "microphone/microphoneinterface.h"
@@ -90,7 +90,7 @@ diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '
              return false;
 diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/libretrodroid.cpp libretrodroid/src/main/cpp/libretrodroid.cpp
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/libretrodroid.cpp	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-26 13:53:34.981777740 -0500
++++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-26 18:27:25.368775183 -0500
 @@ -45,6 +45,11 @@
  #include "errorcodes.h"
  #include "vfs/vfs.h"
@@ -152,3 +152,62 @@ diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '
  
      if (video && !video->rendersInVideoCallback()) {
          video->renderFrame();
+diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/video.cpp libretrodroid/src/main/cpp/video.cpp
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/video.cpp	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/video.cpp	2026-12-26 18:27:25.225167870 -0500
+@@ -15,7 +15,7 @@
+  *     along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
+-#include <GLES2/gl2.h>
++#include <GLES3/gl3.h>
+ #include <EGL/egl.h>
+ #include <cstdlib>
+ #include <string>
+@@ -141,6 +141,27 @@
+     if (skipDuplicateFrames && !isDirty) return;
+     isDirty = false;
+ 
++    // RetroVerse patch 5: hardware cores (EKA2L1) may leave their own GL state
++    // bound after retro_run; reset what the frontend's blit relies on, as
++    // RetroArch does, or the picture never reaches the screen.
++    if (hwCore) {
++    glBindVertexArray(0);
++    glBindBuffer(GL_ARRAY_BUFFER, 0);
++    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
++    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
++    glUseProgram(0);
++    glActiveTexture(GL_TEXTURE0);
++    glBindSampler(0, 0);
++    glDisable(GL_SCISSOR_TEST);
++    glDisable(GL_STENCIL_TEST);
++    glDisable(GL_BLEND);
++    glDisable(GL_CULL_FACE);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glDepthMask(GL_TRUE);
++    glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
++    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
++    }
++
+     glDisable(GL_DEPTH_TEST);
+ 
+     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+@@ -290,6 +311,7 @@
+ }
+ 
+ void Video::initializeRenderer(RenderingOptions renderingOptions) {
++    hwCore = renderingOptions.hardwareAccelerated;
+     auto shaders = ShaderManager::getShader(requestedShaderConfig);
+ 
+     if (renderingOptions.hardwareAccelerated) {
+diff -ruN '--exclude=rcheevos' '--exclude=rvtap.cpp' '--exclude=rvcheevos.cpp' '--exclude=libretro' '--exclude=oboe' LibretroDroid-0.14.0/libretrodroid/src/main/cpp/video.h libretrodroid/src/main/cpp/video.h
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/video.h	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/video.h	2026-12-26 18:27:25.225177151 -0500
+@@ -95,6 +95,7 @@
+     float getTextureHeight();
+ 
+     void initializeRenderer(RenderingOptions renderingOptions);
++    bool hwCore = false; // RetroVerse patch 5
+ 
+ private:
+     ShaderManager::Config requestedShaderConfig = ShaderManager::Config {

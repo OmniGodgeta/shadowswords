@@ -41,3 +41,13 @@ https://github.com/RetroAchievements/rcheevos/releases/tag/v12.5.0 and copy
 its `include/`, `src/` and `LICENSE` into `libretrodroid/src/main/cpp/rcheevos/`.
 `CMakeLists.txt` globs those sources (it leaves out raintegration) and defines
 `RC_CLIENT_SUPPORTS_HASH`.
+
+## Patch 5 — reset GL state before the blit (RV-47, app 1.8.6)
+
+`Video::renderFrame` (`video.cpp`) resets the GL state the frontend's own blit
+relies on (vertex array, buffers, program, sampler, scissor, stencil, blend,
+cull, colour/depth masks, unpack alignment) before drawing, for hardware cores
+only (`hwCore`, set from `RenderingOptions.hardwareAccelerated`). EKA2L1
+(N-Gage) leaves its own state bound after `retro_run`: its framebuffer held the
+picture but the screen stayed black. RetroArch does the same reset. Checked
+afterwards: N64 (mupen64plus), PSP (PPSSPP), DS, N-Gage, Neo Geo CD all draw.
