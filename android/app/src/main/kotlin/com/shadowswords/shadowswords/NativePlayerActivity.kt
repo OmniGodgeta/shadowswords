@@ -182,8 +182,8 @@ class NativePlayerActivity : ComponentActivity() {
             if (!offline) withContext(Dispatchers.IO) {
                 api.ensureBios(sysDir, cfg.optString("bios"))
                 for (b in system.bios) if (b.endsWith("/")) api.ensureBiosDir(sysDir, b.trimEnd('/')) else api.ensureBios(sysDir, b)
-                if (system.core == "ppsspp") unpackAsset("native/PPSSPP.zip", sysDir, "PPSSPP/.rv-ok")
             }
+            if (system.core == "ppsspp") withContext(Dispatchers.IO) { unpackAsset("native/PPSSPP.zip", sysDir, "PPSSPP/.rv-ok") }
             val file = cfg.optString("file")
             val archive = Regex("\\.(zip|7z|rar)$", RegexOption.IGNORE_CASE).containsMatchIn(file)
             val rom = kept ?: withContext(Dispatchers.IO) {
@@ -327,7 +327,7 @@ class NativePlayerActivity : ComponentActivity() {
                 Log.i(TAG, "fps=$fps sys=${system.alias}")
             }
         }
-        if (cfg.optBoolean("signedIn")) srmJob = lifecycleScope.launch {
+        if (savesOn()) srmJob = lifecycleScope.launch {
             while (isActive) { delay(60000); uploadSrm(false) }
         }
     }
@@ -379,6 +379,12 @@ class NativePlayerActivity : ComponentActivity() {
         val h = hash(bytes)
         if (h == srmLastHash) return true
         val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
+        if (!cfg.optBoolean("signedIn")) {
+            // No account: nothing to upload; a kept game still keeps its save here.
+            withContext(Dispatchers.IO) { OfflineStore.writeSrm(this@NativePlayerActivity, sysId, fileId, bytes, false, null) }
+            srmLastHash = h
+            return true
+        }
         val r = withContext(Dispatchers.IO) {
             if (offline) null else api.putSrm(sysId, fileId, bytes, srmVersion)
         }
@@ -647,6 +653,9 @@ class NativePlayerActivity : ComponentActivity() {
         show(); dlg.show()
     }
 
+    /** Saves are backed up for accounts, and kept beside games kept on the phone. */
+    private fun savesOn() = cfg.optBoolean("signedIn") || OfflineStore.has(this, cfg.optString("sys"), cfg.optString("file"))
+
     private fun toggleKeep() {
         val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
         val rom = romFile ?: return
@@ -662,7 +671,15 @@ class NativePlayerActivity : ComponentActivity() {
             else {
                 toast("✓ On this phone (${size / 1048576} MB). Play it from Settings › Games on this phone, even without the PC.")
                 // Start the local copies of the saves now.
-                uploadSrm(false); saveResumePoint()
+                // Copy the current save and spot now, so the first offline play has them.
+                retroView?.let { v ->
+                    val bytes = withTimeoutOrNull(4000) { withContext(Dispatchers.IO) { runCatching { v.serializeSRAM() }.getOrNull() } }
+                    if (bytes != null && bytes.isNotEmpty()) withContext(Dispatchers.IO) {
+                        OfflineStore.writeSrm(this@NativePlayerActivity, cfg.optString("sys"), cfg.optString("file"), bytes, false, srmVersion)
+                    }
+                }
+                saveResumePoint()
+                if (srmJob == null) srmJob = lifecycleScope.launch { while (isActive) { delay(60000); uploadSrm(false) } }
             }
             retroView?.resumeGame()
         }
@@ -696,7 +713,7 @@ class NativePlayerActivity : ComponentActivity() {
         }, FrameLayout.LayoutParams(-1, -1))
         lifecycleScope.launch {
             saveResumePoint()
-            val ok = if (cfg.optBoolean("signedIn")) uploadSrm(true) else true
+            val ok = if (savesOn()) uploadSrm(true) else true
             finishWith(if (ok) "ok" else "saveFailed")
         }
     }
@@ -708,7 +725,7 @@ class NativePlayerActivity : ComponentActivity() {
         srmJob?.cancel()
         lifecycleScope.launch {
             saveResumePoint()
-            if (cfg.optBoolean("signedIn")) uploadSrm(true)
+            if (savesOn()) uploadSrm(true)
             if (current === this@NativePlayerActivity) current = null
             finish()
         }
