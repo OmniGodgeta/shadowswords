@@ -1,5 +1,6 @@
 package com.shadowswords.shadowswords
 
+import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -33,6 +34,8 @@ class RvApi(origin: String, private val auth: String, private val token: String)
         c.requestMethod = method
         c.connectTimeout = 15000; c.readTimeout = 60000
         c.setRequestProperty("x-ssw-client", "native")
+        // Server labels saves by device (deviceLabel): "RetroVerse app (Android)".
+        c.setRequestProperty("user-agent", "RetroVerseApp native (Android)")
         if (auth.isNotEmpty()) c.setRequestProperty("x-ssw-auth", auth)
         if (token.isNotEmpty()) c.setRequestProperty("x-ssw-token", token)
         return c
@@ -197,16 +200,17 @@ class RvApi(origin: String, private val auth: String, private val token: String)
 
     // Quick resume (native player): its own slot "app" so a browser never
     // loads a native state (cores and versions differ).
-    private fun stateUrl(sys: String, file: String, extra: String = "") = "$base/states/${enc(sys)}/${path(file)}?s=app$extra"
+    // RV-41: manual slots are "app1".."app4" beside it.
+    private fun stateUrl(sys: String, file: String, extra: String = "", slot: String = "app") = "$base/states/${enc(sys)}/${path(file)}?s=$slot$extra"
 
-    fun getState(sys: String, file: String): ByteArray? {
-        val c = open(stateUrl(sys, file))
+    fun getState(sys: String, file: String, slot: String = "app"): ByteArray? {
+        val c = open(stateUrl(sys, file, slot = slot))
         return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null }
         catch (e: Exception) { null } finally { c.disconnect() }
     }
 
-    fun putState(sys: String, file: String, bytes: ByteArray, shot: Boolean = false): Boolean {
-        val c = open(stateUrl(sys, file, if (shot) "&shot=1" else ""), "PUT")
+    fun putState(sys: String, file: String, bytes: ByteArray, shot: Boolean = false, slot: String = "app"): Boolean {
+        val c = open(stateUrl(sys, file, if (shot) "&shot=1" else "", slot), "PUT")
         return try {
             c.doOutput = true
             c.setRequestProperty("content-type", if (shot) "image/jpeg" else "application/octet-stream")
@@ -214,6 +218,19 @@ class RvApi(origin: String, private val auth: String, private val token: String)
             c.outputStream.use { it.write(bytes) }
             c.responseCode in 200..299
         } catch (e: Exception) { false } finally { c.disconnect() }
+    }
+
+    /** {at, device, size, shot} for a slot, or null when it's empty. */
+    fun stateMeta(sys: String, file: String, slot: String): JSONObject? {
+        val c = open(stateUrl(sys, file, "&meta=1", slot))
+        return try { if (c.responseCode == 200) JSONObject(c.inputStream.bufferedReader().readText()) else null }
+        catch (e: Exception) { null } finally { c.disconnect() }
+    }
+
+    fun stateShot(sys: String, file: String, slot: String): ByteArray? {
+        val c = open(stateUrl(sys, file, "&shot=1", slot))
+        return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null }
+        catch (e: Exception) { null } finally { c.disconnect() }
     }
 
     fun deleteState(sys: String, file: String) {

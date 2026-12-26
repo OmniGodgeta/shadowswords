@@ -488,6 +488,7 @@ class NativePlayerActivity : ComponentActivity() {
             "Keep playing" to { retroView?.resumeGame(); Unit },
             "Save and exit" to { exitGame() },
             "Screenshot" to { takeShot() },
+            "Save slots…" to { showSlots() },
             "Cheats" to { showCheats() },
             (if (padVis?.shown == true) "Hide touch controls" else "Show touch controls") to { padVis?.let { it.forced = !it.shown }; retroView?.resumeGame(); Unit },
             "Controls…" to { showControls() },
@@ -683,6 +684,83 @@ class NativePlayerActivity : ComponentActivity() {
             }
             retroView?.resumeGame()
         }
+    }
+
+    // ---- RV-41: four manual save slots, kept on the PC with a picture ----
+    private fun showSlots() {
+        val v = retroView ?: return
+        if (offline || !cfg.optBoolean("signedIn")) {
+            toast(if (offline) "Save slots need the PC; quick resume still works offline" else "Sign in on RetroVerse to use save slots")
+            v.resumeGame(); return
+        }
+        val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
+        val dp = resources.displayMetrics.density
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * dp).toInt(), (8 * dp).toInt(), (16 * dp).toInt(), 0) }
+        val scroll = android.widget.ScrollView(this).apply { addView(list) }
+        val dlg = AlertDialog.Builder(this).setTitle("Save slots").setView(scroll)
+            .setNegativeButton("Close") { _, _ -> v.resumeGame() }
+            .setOnCancelListener { v.resumeGame() }.create()
+        for (n in 1..4) {
+            val slot = "app$n"
+            val pic = android.widget.ImageView(this).apply {
+                layoutParams = LinearLayout.LayoutParams((128 * dp).toInt(), (96 * dp).toInt())
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(0xFF1A1A22.toInt())
+            }
+            val label = TextView(this).apply { text = "Slot $n\n…"; setPadding((12 * dp).toInt(), 0, 0, 0) }
+            val save = android.widget.Button(this).apply { text = "Save" }
+            val load = android.widget.Button(this).apply { text = "Load"; isEnabled = false }
+            val buttons = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; addView(save); addView(load) }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(0, (6 * dp).toInt(), 0, (6 * dp).toInt())
+                addView(pic); addView(label, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)); addView(buttons)
+            }
+            list.addView(row)
+            lifecycleScope.launch {
+                val meta = withContext(Dispatchers.IO) { api.stateMeta(sysId, fileId, slot) }
+                if (meta == null) { label.text = "Slot $n\nEmpty"; return@launch }
+                val at = meta.optLong("at")
+                val ago = if (System.currentTimeMillis() - at < 60000) "Just now"
+                    else android.text.format.DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), 60000L)
+                val dev = meta.optString("device").takeIf { it.isNotEmpty() && it != "null" }?.let { "\n$it" } ?: ""
+                label.text = "Slot $n\n$ago$dev"
+                load.isEnabled = true
+                if (meta.optBoolean("shot")) {
+                    val jpg = withContext(Dispatchers.IO) { api.stateShot(sysId, fileId, slot) }
+                    if (jpg != null) withContext(Dispatchers.Default) {
+                        android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 })
+                    }?.let { pic.setImageBitmap(it) }
+                }
+            }
+            save.setOnClickListener {
+                dlg.dismiss()
+                lifecycleScope.launch {
+                    val st = withTimeoutOrNull(5000) { withContext(Dispatchers.IO) { runCatching { v.serializeState() }.getOrNull() } }
+                    if (st == null || st.isEmpty()) { toast("Couldn't save this game's state"); v.resumeGame(); return@launch }
+                    val ok = withTimeoutOrNull(20000) { withContext(Dispatchers.IO) { api.putState(sysId, fileId, st, slot = slot) } } ?: false
+                    if (!ok) { toast("Couldn't reach the PC; slot $n not saved"); v.resumeGame(); return@launch }
+                    // Picture after the state, so the server sees it as current.
+                    Shots.capture(v) { jpeg ->
+                        v.resumeGame()
+                        if (jpeg != null) lifecycleScope.launch(Dispatchers.IO) { api.putState(sysId, fileId, jpeg, shot = true, slot = slot) }
+                    }
+                    Log.i(TAG, "slot $slot saved ${st.size} bytes")
+                    toast("Saved to slot $n")
+                }
+            }
+            load.setOnClickListener {
+                dlg.dismiss()
+                lifecycleScope.launch {
+                    val st = withContext(Dispatchers.IO) { api.getState(sysId, fileId, slot) }
+                    val ok = st != null && withContext(Dispatchers.IO) { runCatching { v.unserializeState(st) }.getOrDefault(false) }
+                    Log.i(TAG, "slot $slot loaded ok=$ok")
+                    toast(if (ok) "Loaded slot $n" else "Couldn't load slot $n")
+                    v.resumeGame()
+                }
+            }
+        }
+        dlg.show()
     }
 
     private fun takeShot() {
