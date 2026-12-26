@@ -3,6 +3,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import 'ejs_cache.dart';
 import 'intro.dart';
+import 'offline_games.dart';
 import 'report_screen.dart';
 import 'settings.dart';
 import 'starter.dart';
@@ -150,6 +151,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
 
           _section('Playing'),
+          ListTile(
+            leading: const Icon(Icons.download_for_offline_rounded),
+            title: const Text('Games on this phone'),
+            subtitle: const Text('Play kept games without the PC'),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfflineGamesScreen())),
+          ),
           SwitchListTile(
             title: const Text('Keep the screen on'),
             subtitle: const Text('Always, not just during games'),

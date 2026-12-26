@@ -88,7 +88,7 @@ object NativePads {
         if (l.stickMain) dials += SecondaryDialConfig.Cross(8, 2, 2.2f, 0.1f, CrossConfig(GLRetroView.MOTION_SOURCE_DPAD))
         else if (l.stickExtra) dials += SecondaryDialConfig.Stick(9, 2, 2.2f, 0.1f, GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Stick")
         return RadialGamePadConfig(
-            sockets = 12, theme = theme,
+            sockets = 12, theme = theme, haptic = hapticNow,
             primaryDial = if (l.stickMain) PrimaryDialConfig.Stick(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Stick")
                 else PrimaryDialConfig.Cross(CrossConfig(GLRetroView.MOTION_SOURCE_DPAD)),
             secondaryDials = dials,
@@ -105,11 +105,34 @@ object NativePads {
             CrossConfig(GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, shape = CrossConfig.Shape.CIRCLE))
         else if (l.rightStick) dials += SecondaryDialConfig.Stick(8, 2, 2.2f, 0.1f, GLRetroView.MOTION_SOURCE_ANALOG_RIGHT)
         return RadialGamePadConfig(
-            sockets = 12, theme = theme,
+            sockets = 12, theme = theme, haptic = hapticNow,
             primaryDial = PrimaryDialConfig.PrimaryButtons(l.face.map { btn(it.first, it.second) }, rotationInDegrees = l.faceRotation),
             secondaryDials = dials,
         )
     }
+
+    // ---- RV-42: the player's own controls (per device; remaps per console) ----
+    object Prefs {
+        private fun p(ctx: android.content.Context) = ctx.getSharedPreferences("rv-pad", android.content.Context.MODE_PRIVATE)
+        fun scale(ctx: android.content.Context) = p(ctx).getFloat("scale", 1f)
+        fun alpha(ctx: android.content.Context) = p(ctx).getFloat("alpha", 1f)
+        fun haptic(ctx: android.content.Context) = p(ctx).getBoolean("haptic", true)
+        fun set(ctx: android.content.Context, scale: Float? = null, alpha: Float? = null, haptic: Boolean? = null) {
+            p(ctx).edit().apply {
+                scale?.let { putFloat("scale", it) }; alpha?.let { putFloat("alpha", it) }; haptic?.let { putBoolean("haptic", it) }
+            }.apply()
+        }
+        /** Physical key -> console button, for one console. */
+        fun remap(ctx: android.content.Context, sys: String): Map<Int, Int> = runCatching {
+            val o = org.json.JSONObject(p(ctx).getString("map.$sys", "{}") ?: "{}")
+            o.keys().asSequence().associate { it.toInt() to o.getInt(it) }
+        }.getOrDefault(emptyMap())
+        fun saveRemap(ctx: android.content.Context, sys: String, m: Map<Int, Int>) {
+            val o = org.json.JSONObject(); m.forEach { (k, v) -> o.put(k.toString(), v) }
+            p(ctx).edit().putString("map.$sys", o.toString()).apply()
+        }
+    }
+    private var hapticNow = com.swordfish.radialgamepad.library.haptics.HapticConfig.PRESS
 
     /** A physical gamepad/joystick (Bluetooth or USB) is connected. */
     fun gamepadConnected(): Boolean = android.view.InputDevice.getDeviceIds().any { id ->
@@ -134,6 +157,10 @@ object NativePads {
                 override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) { im.unregisterInputDeviceListener(this@Visibility) }
             })
         }
+        fun detach() {
+            im.unregisterInputDeviceListener(this)
+            views.forEach { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+        }
         fun apply() {
             val show = forced ?: !gamepadConnected()
             views.forEach { it.visibility = if (show) android.view.View.VISIBLE else android.view.View.GONE }
@@ -145,10 +172,12 @@ object NativePads {
 
     fun attach(act: ComponentActivity, root: FrameLayout, pad: NativeSystems.Pad, onEvent: (Event) -> Unit): Visibility {
         val l = layout(pad)
-        val leftPad = RadialGamePad(left(l), 8f, act).apply { gravityX = -1f; gravityY = 1f }
-        val rightPad = RadialGamePad(right(l), 8f, act).apply { gravityX = 1f; gravityY = 1f }
+        hapticNow = if (Prefs.haptic(act)) com.swordfish.radialgamepad.library.haptics.HapticConfig.PRESS
+            else com.swordfish.radialgamepad.library.haptics.HapticConfig.OFF
+        val leftPad = RadialGamePad(left(l), 8f, act).apply { gravityX = -1f; gravityY = 1f; alpha = Prefs.alpha(act) }
+        val rightPad = RadialGamePad(right(l), 8f, act).apply { gravityX = 1f; gravityY = 1f; alpha = Prefs.alpha(act) }
         val dm = act.resources.displayMetrics
-        val size = (minOf(dm.heightPixels, dm.widthPixels) * 0.55).toInt()
+        val size = (minOf(dm.heightPixels, dm.widthPixels) * 0.55 * Prefs.scale(act)).toInt()
         root.addView(leftPad, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START))
         root.addView(rightPad, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END))
         act.lifecycleScope.launch {

@@ -368,7 +368,8 @@ class NativeStreamActivity : ComponentActivity() {
         val theme = RadialGamePadTheme(normalColor = 0x55201A12, pressedColor = 0x99E4B15A.toInt(), backgroundColor = 0x18000000,
             textColor = 0xDDFFE7B0.toInt(), normalStrokeColor = 0x66E4B15A, backgroundStrokeColor = 0x44E4B15A)
         fun b(id: Int, l: String) = ButtonConfig(id = id, label = l, contentDescription = l)
-        val left = RadialGamePadConfig(sockets = 12, theme = theme,
+        val hap = if (NativePads.Prefs.haptic(this)) com.swordfish.radialgamepad.library.haptics.HapticConfig.PRESS else com.swordfish.radialgamepad.library.haptics.HapticConfig.OFF
+        val left = RadialGamePadConfig(sockets = 12, theme = theme, haptic = hap,
             primaryDial = PrimaryDialConfig.Stick(GLRetroView.MOTION_SOURCE_ANALOG_LEFT, contentDescription = "Left stick"),
             secondaryDials = listOf(
                 SecondaryDialConfig.SingleButton(3, 1f, 0f, b(KeyEvent.KEYCODE_BUTTON_L1, "LB")),
@@ -376,7 +377,7 @@ class NativeStreamActivity : ComponentActivity() {
                 SecondaryDialConfig.SingleButton(4, 1f, 0f, b(KeyEvent.KEYCODE_BUTTON_SELECT, "BACK")),
                 SecondaryDialConfig.Cross(8, 2, 2.2f, 0.1f, CrossConfig(GLRetroView.MOTION_SOURCE_DPAD)),
             ))
-        val right = RadialGamePadConfig(sockets = 12, theme = theme,
+        val right = RadialGamePadConfig(sockets = 12, theme = theme, haptic = hap,
             primaryDial = PrimaryDialConfig.PrimaryButtons(listOf(b(KeyEvent.KEYCODE_BUTTON_B, "B"), b(KeyEvent.KEYCODE_BUTTON_Y, "Y"),
                 b(KeyEvent.KEYCODE_BUTTON_X, "X"), b(KeyEvent.KEYCODE_BUTTON_A, "A"))),
             secondaryDials = listOf(
@@ -386,10 +387,11 @@ class NativeStreamActivity : ComponentActivity() {
                 SecondaryDialConfig.SingleButton(10, 1f, -0.1f, b(KeyEvent.KEYCODE_BUTTON_MODE, "HOME")),
                 SecondaryDialConfig.Stick(8, 2, 2.2f, 0.1f, GLRetroView.MOTION_SOURCE_ANALOG_RIGHT, contentDescription = "Right stick"),
             ))
-        val lp = RadialGamePad(left, 8f, this).apply { gravityX = -1f; gravityY = 1f }
-        val rp = RadialGamePad(right, 8f, this).apply { gravityX = 1f; gravityY = 1f }
+        val a = NativePads.Prefs.alpha(this)
+        val lp = RadialGamePad(left, 8f, this).apply { gravityX = -1f; gravityY = 1f; alpha = a }
+        val rp = RadialGamePad(right, 8f, this).apply { gravityX = 1f; gravityY = 1f; alpha = a }
         val dm = resources.displayMetrics
-        val size = (minOf(dm.heightPixels, dm.widthPixels) * 0.55).toInt()
+        val size = (minOf(dm.heightPixels, dm.widthPixels) * 0.55 * NativePads.Prefs.scale(this)).toInt()
         root.addView(lp, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START))
         root.addView(rp, FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.END))
         padVis = NativePads.Visibility(this, listOf(lp, rp))

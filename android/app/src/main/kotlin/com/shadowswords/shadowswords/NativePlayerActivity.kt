@@ -71,6 +71,9 @@ class NativePlayerActivity : ComponentActivity() {
     private var srmVersion: String? = null
     private var srmLastHash = 0L
     private var srmJob: Job? = null
+    /** Kept on the phone and the PC didn't answer: no network calls this session. */
+    private var offline = false
+    private var romFile: File? = null
     private var frames = 0
     private var fpsLog = mutableListOf<Int>()
     private var exiting = false
@@ -95,6 +98,7 @@ class NativePlayerActivity : ComponentActivity() {
         setContentView(root)
 
         cfg = JSONObject(intent.getStringExtra(EXTRA_CONFIG) ?: "{}")
+        keyMap = NativePads.Prefs.remap(this, cfg.optString("sys"))
         current?.let { if (it !== this) it.saveAndClose() }
         current = this
         val sys = NativeSystems.forSite(cfg.optString("sys"), cfg.optString("core"))
@@ -169,14 +173,20 @@ class NativePlayerActivity : ComponentActivity() {
                 NativeCores.ensure(this@NativePlayerActivity, system) { msg -> runOnUiThread { status?.text = msg } }
             }
             val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
-            withContext(Dispatchers.IO) {
+            val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
+            val kept = OfflineStore.rom(this@NativePlayerActivity, sysId, fileId)
+            if (kept != null) {
+                offline = withContext(Dispatchers.IO) { !OfflineStore.reachable(cfg.optString("origin")) }
+                if (offline) runOnUiThread { status?.text = "Playing offline from this phone…" }
+            }
+            if (!offline) withContext(Dispatchers.IO) {
                 api.ensureBios(sysDir, cfg.optString("bios"))
                 for (b in system.bios) if (b.endsWith("/")) api.ensureBiosDir(sysDir, b.trimEnd('/')) else api.ensureBios(sysDir, b)
                 if (system.core == "ppsspp") unpackAsset("native/PPSSPP.zip", sysDir, "PPSSPP/.rv-ok")
             }
             val file = cfg.optString("file")
             val archive = Regex("\\.(zip|7z|rar)$", RegexOption.IGNORE_CASE).containsMatchIn(file)
-            val rom = withContext(Dispatchers.IO) {
+            val rom = kept ?: withContext(Dispatchers.IO) {
                 if (archive && !system.keepArchive) api.downloadUnpacked(cacheDir, cfg.optString("sys"), file) { got, total ->
                     runOnUiThread { status?.text = if (total > 0) "Downloading game… ${got * 100 / total}%" else "Downloading game…" }
                 } else
@@ -187,13 +197,28 @@ class NativePlayerActivity : ComponentActivity() {
                     }
                 }
             }
-            val srm = withContext(Dispatchers.IO) {
-                if (cfg.optBoolean("signedIn")) api.getSrm(cfg.optString("sys"), cfg.optString("file")) else null
+            romFile = rom
+            val km = if (kept != null) OfflineStore.meta(this@NativePlayerActivity, sysId, fileId) else null
+            val localSrm = if (kept != null) OfflineStore.readSrm(this@NativePlayerActivity, sysId, fileId) else null
+            var srm = withContext(Dispatchers.IO) {
+                if (cfg.optBoolean("signedIn") && !offline) api.getSrm(sysId, fileId) else null
+            }
+            // A save made offline wins over the PC's copy it was based on; push it now.
+            if (localSrm != null && (offline || srm == null || km?.optBoolean("srmDirty") == true)) {
+                srm = Pair(localSrm, km?.optString("srmVersion")?.ifEmpty { null } ?: srm?.second)
             }
             srmVersion = srm?.second
-            srmLastHash = srm?.first?.let { hash(it) } ?: 0L
-            val state = withContext(Dispatchers.IO) { api.getState(cfg.optString("sys"), cfg.optString("file")) }
-            if (state != null && state.isNotEmpty()) resumeState = askResume(state)
+            srmLastHash = if (km?.optBoolean("srmDirty") == true && !offline) 0L else srm?.first?.let { hash(it) } ?: 0L
+            var state = withContext(Dispatchers.IO) { if (offline) null else api.getState(sysId, fileId) }
+            if (kept != null && (state == null || km?.optBoolean("stateDirty") == true)) {
+                OfflineStore.readState(this@NativePlayerActivity, sysId, fileId)?.let { local ->
+                    state = local
+                    if (!offline && km?.optBoolean("stateDirty") == true) withContext(Dispatchers.IO) {
+                        if (api.putState(sysId, fileId, local)) OfflineStore.writeState(this@NativePlayerActivity, sysId, fileId, local, false)
+                    }
+                }
+            }
+            state?.let { st -> if (st.isNotEmpty()) resumeState = askResume(st) }
             start(core, rom, srm?.first)
         } catch (e: Exception) {
             Log.w(TAG, "start failed", e)
@@ -310,7 +335,13 @@ class NativePlayerActivity : ComponentActivity() {
     // --- input from Bluetooth / USB pads ---------------------------------------
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        val k = event.keyCode
+        remapCapture?.let { cap ->
+            if (KeyEvent.isGamepadButton(event.keyCode)) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) cap(event.keyCode)
+                return true
+            }
+        }
+        val k = keyMap[event.keyCode] ?: event.keyCode
         if ((retroView != null || guest != null) && k != KeyEvent.KEYCODE_BACK && k != KeyEvent.KEYCODE_VOLUME_UP && k != KeyEvent.KEYCODE_VOLUME_DOWN) {
             if (k == KeyEvent.KEYCODE_BUTTON_MODE) { if (event.action == KeyEvent.ACTION_DOWN) askExit(); return true }
             sendKey(event.action, k)
@@ -347,9 +378,18 @@ class NativePlayerActivity : ComponentActivity() {
         if (bytes.isEmpty() || bytes.all { it == 0.toByte() } || bytes.all { it == 0xFF.toByte() }) return true
         val h = hash(bytes)
         if (h == srmLastHash) return true
+        val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
         val r = withContext(Dispatchers.IO) {
-            api.putSrm(cfg.optString("sys"), cfg.optString("file"), bytes, srmVersion)
-        } ?: return false
+            if (offline) null else api.putSrm(sysId, fileId, bytes, srmVersion)
+        }
+        if (r == null) {
+            // Kept games save on the phone and upload next time the PC answers.
+            if (!OfflineStore.has(this, sysId, fileId)) return false
+            withContext(Dispatchers.IO) { OfflineStore.writeSrm(this@NativePlayerActivity, sysId, fileId, bytes, true, srmVersion) }
+            srmLastHash = h
+            return true
+        }
+        withContext(Dispatchers.IO) { OfflineStore.writeSrm(this@NativePlayerActivity, sysId, fileId, bytes, false, r.first ?: srmVersion) }
         srmLastHash = h
         if (r.first != null) srmVersion = r.first
         if (r.second) runOnUiThread {
@@ -422,8 +462,10 @@ class NativePlayerActivity : ComponentActivity() {
         if (coreFailed || frames < 60) return
         val st = withTimeoutOrNull(5000) { withContext(Dispatchers.IO) { try { v.serializeState() } catch (e: Exception) { null } } } ?: return
         if (st.isEmpty()) return
-        val ok = withTimeoutOrNull(20000) { withContext(Dispatchers.IO) { api.putState(cfg.optString("sys"), cfg.optString("file"), st) } } ?: false
-        Log.i(TAG, "resume point ${st.size} bytes saved=$ok")
+        val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
+        val ok = if (offline) false else withTimeoutOrNull(20000) { withContext(Dispatchers.IO) { api.putState(sysId, fileId, st) } } ?: false
+        withContext(Dispatchers.IO) { OfflineStore.writeState(this@NativePlayerActivity, sysId, fileId, st, !ok) }
+        Log.i(TAG, "resume point ${st.size} bytes saved=$ok offline=$offline")
     }
 
     private fun askExit() {
@@ -442,9 +484,11 @@ class NativePlayerActivity : ComponentActivity() {
             "Screenshot" to { takeShot() },
             "Cheats" to { showCheats() },
             (if (padVis?.shown == true) "Hide touch controls" else "Show touch controls") to { padVis?.let { it.forced = !it.shown }; retroView?.resumeGame(); Unit },
+            "Controls…" to { showControls() },
             "Screen filter: ${FILTERS.firstOrNull { it.first == screenFilter() }?.second ?: "Smooth"}" to { chooseFilter() },
         )
         if (netplay == null) items += (if (fast) "Normal speed" else "Fast forward (2×)") to { toggleFast() }
+        if (guest == null && romFile != null) items += (if (OfflineStore.has(this, cfg.optString("sys"), cfg.optString("file"))) "✓ On this phone (remove)" else "Keep on this phone (play offline)") to { toggleKeep() }
         if (disks > 1) items += "Change disc (now ${runCatching { retroView!!.getCurrentDisk() + 1 }.getOrDefault(1)} of $disks)" to { changeDisc(disks) }
         items += (if (netplay == null) "Invite players (multiplayer)" else "Share the invite again") to { retroView?.resumeGame(); invitePlayers() }
         AlertDialog.Builder(this)
@@ -513,6 +557,115 @@ class NativePlayerActivity : ComponentActivity() {
             }
             .setOnCancelListener { retroView?.resumeGame() }
             .show()
+    }
+
+    // ---- RV-42: controls ----
+    private var keyMap: Map<Int, Int> = emptyMap()
+    private var remapCapture: ((Int) -> Unit)? = null
+
+    private fun reattachPads() {
+        val forced = padVis?.forced
+        padVis?.detach(); padVis = null
+        attachControls()
+        if (forced != null) padVis?.forced = forced
+    }
+
+    private fun showControls() {
+        val dp = resources.displayMetrics.density
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0) }
+        fun label(t: String) = TextView(this).apply { text = t; setPadding(0, (12 * dp).toInt(), 0, 0) }
+        val sizeLbl = label(""); val alphaLbl = label("")
+        var scale = NativePads.Prefs.scale(this); var alpha = NativePads.Prefs.alpha(this)
+        fun refresh() { sizeLbl.text = "Touch controls size: ${(scale * 100).toInt()}%"; alphaLbl.text = "Touch controls opacity: ${(alpha * 100).toInt()}%" }
+        refresh()
+        val sizeBar = android.widget.SeekBar(this).apply { max = 70; progress = ((scale - 0.7f) * 100).toInt().coerceIn(0, 70)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: android.widget.SeekBar?, v: Int, u: Boolean) { scale = 0.7f + v / 100f; refresh() }
+                override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(b: android.widget.SeekBar?) {}
+            }) }
+        val alphaBar = android.widget.SeekBar(this).apply { max = 80; progress = ((alpha - 0.2f) * 100).toInt().coerceIn(0, 80)
+            setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(b: android.widget.SeekBar?, v: Int, u: Boolean) { alpha = 0.2f + v / 100f; refresh() }
+                override fun onStartTrackingTouch(b: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(b: android.widget.SeekBar?) {}
+            }) }
+        val haptic = android.widget.Switch(this).apply { text = "Vibrate when a touch button is pressed"; isChecked = NativePads.Prefs.haptic(this@NativePlayerActivity)
+            setPadding(0, (16 * dp).toInt(), 0, 0) }
+        val n = keyMap.size
+        val remapInfo = label(if (n == 0) "Controller buttons: as they come." else "Controller buttons: $n changed for this console.")
+        listOf(sizeLbl, sizeBar, alphaLbl, alphaBar, haptic, remapInfo).forEach { box.addView(it) }
+        AlertDialog.Builder(this).setTitle("Controls").setView(box)
+            .setPositiveButton("Done") { _, _ ->
+                NativePads.Prefs.set(this, scale = scale, alpha = alpha, haptic = haptic.isChecked)
+                reattachPads(); retroView?.resumeGame()
+            }
+            .setNeutralButton("Remap controller…") { _, _ -> startRemap() }
+            .setNegativeButton(if (n > 0) "Reset buttons" else "Cancel") { _, _ ->
+                if (n > 0) { keyMap = emptyMap(); NativePads.Prefs.saveRemap(this, cfg.optString("sys"), keyMap); toast("Controller buttons reset") }
+                retroView?.resumeGame()
+            }
+            .setOnCancelListener { retroView?.resumeGame() }
+            .show()
+    }
+
+    /** Asks for each console button in turn; the player presses the controller button they want for it. */
+    private fun startRemap() {
+        val steps = listOf(KeyEvent.KEYCODE_BUTTON_A to "A", KeyEvent.KEYCODE_BUTTON_B to "B", KeyEvent.KEYCODE_BUTTON_X to "X",
+            KeyEvent.KEYCODE_BUTTON_Y to "Y", KeyEvent.KEYCODE_BUTTON_L1 to "L / LB", KeyEvent.KEYCODE_BUTTON_R1 to "R / RB",
+            KeyEvent.KEYCODE_BUTTON_L2 to "L2 / LT", KeyEvent.KEYCODE_BUTTON_R2 to "R2 / RT",
+            KeyEvent.KEYCODE_BUTTON_START to "START", KeyEvent.KEYCODE_BUTTON_SELECT to "SELECT / COIN",
+            KeyEvent.KEYCODE_BUTTON_THUMBL to "Left stick click", KeyEvent.KEYCODE_BUTTON_THUMBR to "Right stick click")
+        val map = mutableMapOf<Int, Int>()
+        var i = 0
+        val dlg = AlertDialog.Builder(this).setTitle("Remap controller")
+            .setMessage("")
+            .setPositiveButton("Skip", null)
+            .setNegativeButton("Cancel") { _, _ -> remapCapture = null; retroView?.resumeGame() }
+            .setOnCancelListener { remapCapture = null; retroView?.resumeGame() }
+            .create()
+        fun finish() {
+            remapCapture = null; dlg.dismiss()
+            keyMap = map.filter { it.key != it.value }
+            NativePads.Prefs.saveRemap(this, cfg.optString("sys"), keyMap)
+            toast(if (keyMap.isEmpty()) "Controller buttons: as they come" else "Saved ${keyMap.size} changed button${if (keyMap.size == 1) "" else "s"} for this console")
+            retroView?.resumeGame()
+        }
+        fun show() {
+            if (i >= steps.size) { finish(); return }
+            dlg.setMessage("Press the controller button you want for ${steps[i].second}.\n\n(${i + 1} of ${steps.size}. Press the same button, or Skip, to keep it.)")
+        }
+        remapCapture = { code -> map[code] = steps[i].first; i++; show() }
+        dlg.setOnShowListener { dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { i++; show() } }
+        // The dialog's window gets the keys, not the activity's.
+        dlg.setOnKeyListener { _, code, ev ->
+            val cap = remapCapture ?: return@setOnKeyListener false
+            if (!KeyEvent.isGamepadButton(code)) return@setOnKeyListener false   // D-pad still moves around the dialog
+            if (ev.action == KeyEvent.ACTION_DOWN && ev.repeatCount == 0) cap(code)
+            true
+        }
+        show(); dlg.show()
+    }
+
+    private fun toggleKeep() {
+        val sysId = cfg.optString("sys"); val fileId = cfg.optString("file")
+        val rom = romFile ?: return
+        if (OfflineStore.has(this, sysId, fileId)) {
+            if (offline) { toast("You're playing it offline right now"); retroView?.resumeGame(); return }
+            OfflineStore.remove(this, sysId, fileId)
+            toast("Removed from this phone"); retroView?.resumeGame(); return
+        }
+        toast("Keeping ${cfg.optString("title", "the game")} on this phone…")
+        lifecycleScope.launch {
+            val size = withContext(Dispatchers.IO) { runCatching { OfflineStore.add(this@NativePlayerActivity, cfg, rom) }.getOrNull() }
+            if (size == null) toast("Couldn't keep it (is the phone full?)")
+            else {
+                toast("✓ On this phone (${size / 1048576} MB). Play it from Settings › Games on this phone, even without the PC.")
+                // Start the local copies of the saves now.
+                uploadSrm(false); saveResumePoint()
+            }
+            retroView?.resumeGame()
+        }
     }
 
     private fun takeShot() {

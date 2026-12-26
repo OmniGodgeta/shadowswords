@@ -20,6 +20,7 @@ import 'diagnostics.dart';
 import 'ejs_cache.dart';
 import 'intro.dart';
 import 'log.dart';
+import 'offline_games.dart';
 import 'rom_import.dart';
 import 'settings.dart';
 import 'settings_screen.dart';
@@ -1542,6 +1543,13 @@ class _ErrorView extends StatelessWidget {
                   onPressed: onRetry,
                   icon: const Icon(Icons.refresh_rounded),
                   label: const Text('Retry'),
+                ),
+                // RV-43: kept games play with no PC at all.
+                FilledButton.tonalIcon(
+                  onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const OfflineGamesScreen())),
+                  icon: const Icon(Icons.download_for_offline_rounded),
+                  label: const Text('Games on this phone'),
                 ),
                 if (showTailscale)
                   OutlinedButton.icon(

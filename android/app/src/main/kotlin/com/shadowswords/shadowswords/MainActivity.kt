@@ -96,6 +96,23 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
+                // RV-43: games kept on the phone.
+                "offlineList" -> result.success(org.json.JSONObject()
+                    .put("games", OfflineStore.list(this)).put("bytes", OfflineStore.totalBytes(this)).toString())
+                "offlineRemove" -> {
+                    val a = call.arguments as? Map<*, *>
+                    OfflineStore.remove(this, a?.get("sys") as? String ?: "", a?.get("file") as? String ?: "")
+                    result.success(true)
+                }
+                "offlinePlay" -> {
+                    val a = call.arguments as? Map<*, *>
+                    val m = OfflineStore.meta(this, a?.get("sys") as? String ?: "", a?.get("file") as? String ?: "")
+                    if (m == null) result.success(false) else {
+                        startActivityForResult(Intent(this, NativePlayerActivity::class.java)
+                            .putExtra(NativePlayerActivity.EXTRA_CONFIG, m.getJSONObject("cfg").toString()), NATIVE_REQ)
+                        result.success(true)
+                    }
+                }
                 "ringerNormal" -> {
                     val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
                     // Vibrate doesn't mute media on Android, so it doesn't mute the intro either
