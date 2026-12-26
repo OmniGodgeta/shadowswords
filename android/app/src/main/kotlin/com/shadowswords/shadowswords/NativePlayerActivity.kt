@@ -307,6 +307,7 @@ class NativePlayerActivity : ComponentActivity() {
                     frames++
                     // Load the quick-resume state once the core is really running.
                     if (frames == 40 && enabledCheats().isNotEmpty()) launch { loadCheats(); applyCheats() }
+                    if (frames == 90 && rewindOn()) startRewind()
                     if (frames == 20) resumeState?.let { st ->
                         resumeState = null
                         launch(Dispatchers.IO) {
@@ -495,6 +496,7 @@ class NativePlayerActivity : ComponentActivity() {
             "Screen filter: ${FILTERS.firstOrNull { it.first == screenFilter() }?.second ?: "Smooth"}" to { chooseFilter() },
         )
         if (netplay == null) items += (if (fast) "Normal speed" else "Fast forward (2×)") to { toggleFast() }
+        if (netplay == null && guest == null) items += (if (rewindOn()) "Rewind: on for this game (turn off)" else "Rewind: off (turn on for this game)") to { toggleRewind() }
         if (guest == null && romFile != null) items += (if (OfflineStore.has(this, cfg.optString("sys"), cfg.optString("file"))) "✓ On this phone (remove)" else "Keep on this phone (play offline)") to { toggleKeep() }
         if (disks > 1) items += "Change disc (now ${runCatching { retroView!!.getCurrentDisk() + 1 }.getOrDefault(1)} of $disks)" to { changeDisc(disks) }
         items += (if (netplay == null) "Invite players (multiplayer)" else "Share the invite again") to { retroView?.resumeGame(); invitePlayers() }
@@ -526,6 +528,7 @@ class NativePlayerActivity : ComponentActivity() {
     private fun openRoom(withAudio: Boolean) {
         if (netplay != null) return
         if (fast) { fast = false; retroView?.frameSpeed = 1 } // guests need real-time frames
+        stopRewind() // a rollback would desync the guests
         toast(if (withAudio) "Opening a room…" else "Opening a room (friends won't hear the game)…")
         val n = NativeNetplay(this, withAudio, api, { retroView }, cfg) { msg -> runOnUiThread { toast(msg) } }
         netplay = n
@@ -810,6 +813,7 @@ class NativePlayerActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopRewind()
         netplay?.stop(); netplay = null
         guest?.stop(); guest = null
         if (current === this) current = null
@@ -844,6 +848,86 @@ class NativePlayerActivity : ComponentActivity() {
     }
 
     private var fast = false
+    // ---- RV-50: rewind, opt-in per game (off by default: it costs memory and a
+    // little speed). A snapshot every 0.5 s in a ring kept under ~64 MB; holding
+    // ◀◀ steps back one snapshot every 100 ms (5× real time).
+    private val rewindRing = ArrayDeque<ByteArray>()
+    private var rewindJob: Job? = null
+    private var rewindBtn: View? = null
+    private var rewinding = false
+    private fun rewindKey() = "rw:" + cfg.optString("sys") + "/" + cfg.optString("file")
+    private fun rewindOn() = getSharedPreferences("rv-rewind", MODE_PRIVATE).getBoolean(rewindKey(), false)
+
+    private fun toggleRewind() {
+        val on = !rewindOn()
+        getSharedPreferences("rv-rewind", MODE_PRIVATE).edit().putBoolean(rewindKey(), on).apply()
+        if (on) startRewind() else stopRewind()
+        toast(if (on) "Rewind on: hold ◀◀ to go back" else "Rewind off")
+        retroView?.resumeGame()
+    }
+
+    private fun startRewind() {
+        if (rewindJob != null || netplay != null || guest != null) return
+        val v = retroView ?: return
+        rewindJob = lifecycleScope.launch {
+            var cap = 120
+            while (isActive) {
+                delay(500)
+                if (paused || rewinding || netplay != null) continue
+                val st = withContext(Dispatchers.IO) { runCatching { v.serializeState() }.getOrNull() } ?: continue
+                if (st.isEmpty()) continue
+                if (st.size > 6 * 1048576) {
+                    stopRewind(); toast("Rewind isn't available for this console (its save points are too big)"); return@launch
+                }
+                cap = (64 * 1048576 / st.size).coerceIn(10, 240)
+                rewindRing.addLast(st)
+                while (rewindRing.size > cap) rewindRing.removeFirst()
+            }
+        }
+        if (rewindBtn == null) {
+            val dp = resources.displayMetrics.density
+            rewindBtn = TextView(this).apply {
+                text = "◀◀"; setTextColor(0xCCFFD23D.toInt()); textSize = 18f
+                setPadding((18 * dp).toInt(), (10 * dp).toInt(), (18 * dp).toInt(), (10 * dp).toInt())
+                background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 40 * dp; setColor(0x55000000) ; setStroke((1.5f * dp).toInt(), 0x88FFD23D.toInt()) }
+                contentDescription = "Hold to rewind"
+                setOnTouchListener { b, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { b.isPressed = true; holdRewind() }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { b.isPressed = false; rewinding = false }
+                    }
+                    true
+                }
+            }
+            root.addView(rewindBtn, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = (8 * dp).toInt() })
+        }
+    }
+
+    private fun holdRewind() {
+        val v = retroView ?: return
+        if (rewinding) return
+        rewinding = true
+        lifecycleScope.launch {
+            var n = 0
+            while (rewinding) {
+                val st = rewindRing.removeLastOrNull() ?: break
+                withContext(Dispatchers.IO) { runCatching { v.unserializeState(st) } }
+                n++
+                delay(100)
+            }
+            if (n == 0) toast("Nothing to rewind yet")
+            Log.i(TAG, "rewind stepped back $n (${n / 2.0}s), ${rewindRing.size} left")
+            rewinding = false
+        }
+    }
+
+    private fun stopRewind() {
+        rewindJob?.cancel(); rewindJob = null
+        rewinding = false
+        rewindRing.clear()
+        rewindBtn?.let { root.removeView(it) }; rewindBtn = null
+    }
+
     private fun toggleFast() {
         val v = retroView ?: return
         fast = !fast
