@@ -39,7 +39,7 @@ class _RetroAchievementsTileState extends State<RetroAchievementsTile> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setD) => AlertDialog(
           title: const Text('Sign in to RetroAchievements'),
-          content: Column(mainAxisSize: MainAxisSize.min, children: [
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Text('Earn achievements in games played in the app. Your password goes only to RetroAchievements; '
                 'the app keeps the sign-in token it sends back, never the password.'),
             const SizedBox(height: 12),
@@ -49,7 +49,7 @@ class _RetroAchievementsTileState extends State<RetroAchievementsTile> {
                 decoration: const InputDecoration(labelText: 'Password')),
             if (error != null) Padding(padding: const EdgeInsets.only(top: 10),
                 child: Text(error!, style: TextStyle(color: Theme.of(ctx).colorScheme.error))),
-          ]),
+          ])),
           actions: [
             TextButton(onPressed: busy ? null : () => Navigator.pop(ctx), child: const Text('Cancel')),
             FilledButton(
