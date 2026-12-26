@@ -147,6 +147,27 @@ class RvApi(origin: String, private val auth: String, private val token: String)
         tmp.renameTo(out)
     }
 
+    /** A BIOS folder (MSX Machines, X68000 keropi, Neo Geo CD): the server lists it, each file is fetched once. */
+    fun ensureBiosDir(systemDir: File, dir: String) {
+        if (dir.isEmpty() || dir.contains("..")) return
+        val mark = File(systemDir, "$dir/.rv-ok")
+        if (mark.exists()) return
+        val list = runCatching { getJson("/roms/bios-list?dir=${enc(dir)}") }.getOrNull()?.optJSONArray("files") ?: return
+        for (i in 0 until list.length()) {
+            val rel = list.getString(i)
+            if (rel.contains("..")) continue
+            val out = File(systemDir, "$dir/$rel")
+            if (out.exists() && out.length() > 0) continue
+            out.parentFile?.mkdirs()
+            val c = open("$base/roms/bios/${enc(dir)}/${path(rel)}")
+            if (c.responseCode != 200) { c.disconnect(); continue }
+            val tmp = File(out.path + ".part")
+            c.inputStream.use { inp -> tmp.outputStream().use { inp.copyTo(it) } }
+            tmp.renameTo(out)
+        }
+        mark.parentFile?.mkdirs(); mark.writeText("ok")
+    }
+
     private fun srmUrl(sys: String, file: String) = "$base/states/${enc(sys)}/${path(file)}?kind=srm"
 
     /** The game's own save from the server: bytes + version, or null if none. */
@@ -172,5 +193,31 @@ class RvApi(origin: String, private val auth: String, private val token: String)
             val j = try { org.json.JSONObject(body) } catch (e: Exception) { org.json.JSONObject() }
             Pair(if (j.has("v")) j.optString("v") else null, j.optBoolean("behind"))
         } catch (e: Exception) { null } finally { c.disconnect() }
+    }
+
+    // Quick resume (native player): its own slot "app" so a browser never
+    // loads a native state (cores and versions differ).
+    private fun stateUrl(sys: String, file: String, extra: String = "") = "$base/states/${enc(sys)}/${path(file)}?s=app$extra"
+
+    fun getState(sys: String, file: String): ByteArray? {
+        val c = open(stateUrl(sys, file))
+        return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null }
+        catch (e: Exception) { null } finally { c.disconnect() }
+    }
+
+    fun putState(sys: String, file: String, bytes: ByteArray, shot: Boolean = false): Boolean {
+        val c = open(stateUrl(sys, file, if (shot) "&shot=1" else ""), "PUT")
+        return try {
+            c.doOutput = true
+            c.setRequestProperty("content-type", if (shot) "image/jpeg" else "application/octet-stream")
+            c.setFixedLengthStreamingMode(bytes.size)
+            c.outputStream.use { it.write(bytes) }
+            c.responseCode in 200..299
+        } catch (e: Exception) { false } finally { c.disconnect() }
+    }
+
+    fun deleteState(sys: String, file: String) {
+        val c = open(stateUrl(sys, file), "DELETE")
+        try { c.responseCode } catch (e: Exception) { } finally { c.disconnect() }
     }
 }

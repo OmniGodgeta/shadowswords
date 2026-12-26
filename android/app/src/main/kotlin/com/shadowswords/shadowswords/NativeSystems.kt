@@ -24,6 +24,8 @@ object NativeSystems {
         val variables: Map<String, String> = emptyMap(),
         /** Hand the archive itself to the core (arcade sets, Amiga, DOS). */
         val keepArchive: Boolean = false,
+        /** BIOS files (or whole folders, ending in "/") the core needs in its system dir. */
+        val bios: List<String> = emptyList(),
     )
 
     private val n64Vars = mapOf(
@@ -73,10 +75,35 @@ object NativeSystems {
         Sys("mame2003", "mame2003", Pad.ARCADE, keepArchive = true),
         Sys("fbalpha2012_cps1", "fbalpha2012_cps1", Pad.ARCADE, keepArchive = true),
         Sys("fbalpha2012_cps2", "fbalpha2012_cps2", Pad.ARCADE, keepArchive = true),
+        // App-only consoles (no browser emulator): the site offers them only
+        // in the app, keyed "n:<site system>".
+        Sys("n:zxspectrum", "fuse", Pad.COMPUTER),
+        Sys("n:amstradcpc", "cap32", Pad.COMPUTER),
+        Sys("n:gx4000", "cap32", Pad.TWO, mapOf("cap32_model" to "6128+ (experimental)")),
+        Sys("n:atari800", "atari800", Pad.COMPUTER, mapOf("atari800_system" to "130XE (128K)", "atari800_internalbasic" to "disabled"),
+            bios = listOf("ATARIXL.ROM", "ATARIBAS.ROM", "ATARIOSA.ROM", "ATARIOSB.ROM")),
+        Sys("n:atarist", "hatari", Pad.COMPUTER, bios = listOf("tos.img")),
+        Sys("n:msx", "bluemsx", Pad.COMPUTER, bios = listOf("Machines/", "Databases/")),
+        Sys("n:msx1", "bluemsx", Pad.COMPUTER, bios = listOf("Machines/", "Databases/")),
+        Sys("n:msx2", "bluemsx", Pad.COMPUTER, bios = listOf("Machines/", "Databases/")),
+        Sys("n:x68000", "px68k", Pad.COMPUTER, bios = listOf("keropi/")),
+        Sys("n:intellivision", "freeintv", Pad.FOUR, bios = listOf("exec.bin", "grom.bin")),
+        Sys("n:odyssey2", "o2em", Pad.COMPUTER, bios = listOf("o2rom.bin", "c52.bin", "g7400.bin", "jopac.bin")),
+        Sys("n:videopac", "o2em", Pad.COMPUTER, bios = listOf("o2rom.bin", "c52.bin", "g7400.bin", "jopac.bin")),
+        Sys("n:vectrex", "vecx", Pad.FOUR),
+        Sys("n:channelf", "freechaf", Pad.FOUR, bios = listOf("sl31253.bin", "sl31254.bin", "sl90025.bin")),
+        Sys("n:supervision", "potator", Pad.TWO),
+        Sys("n:megaduck", "sameduck", Pad.TWO),
+        Sys("n:pokemini", "pokemini", Pad.TWO),
+        Sys("n:tic80", "tic80", Pad.FOUR),
+        Sys("n:neogeocd", "neocd", Pad.ARCADE, bios = listOf("neocd/")),
+        Sys("n:moto", "theodore", Pad.COMPUTER),
+        Sys("n:cdtv", "puae", Pad.COMPUTER, mapOf("puae_model" to "CDTV"), bios = listOf("kick34005.CDTV", "kick34005.A500")),
+        Sys("n:megadrivejp", "genesis_plus_gx", Pad.GENESIS),
     )
 
     fun forSite(sys: String, core: String): Sys? =
-        list.firstOrNull { it.alias == core } ?: list.firstOrNull { it.alias == sys }
+        list.firstOrNull { it.alias == core } ?: list.firstOrNull { it.alias == sys } ?: list.firstOrNull { it.alias == "n:$sys" }
 
     /** Core aliases the site may hand over (sent to the page as window.__sswNative). */
     fun siteIds(): List<String> = list.map { it.alias }

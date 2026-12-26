@@ -77,6 +77,8 @@ class NativePlayerActivity : ComponentActivity() {
     private var netplay: NativeNetplay? = null
     private var guest: NativeNetGuest? = null
     private var coreFailed = false
+    /** Quick resume: the state to load once the game is running (null = start fresh). */
+    private var resumeState: ByteArray? = null
 
     private fun sendKey(action: Int, code: Int) { guest?.key(action, code) ?: retroView?.sendKeyEvent(action, code) }
     private fun sendMotion(source: Int, x: Float, y: Float) { guest?.motion(source, x, y) ?: retroView?.sendMotionEvent(source, x, y) }
@@ -168,6 +170,7 @@ class NativePlayerActivity : ComponentActivity() {
             val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
             withContext(Dispatchers.IO) {
                 api.ensureBios(sysDir, cfg.optString("bios"))
+                for (b in system.bios) if (b.endsWith("/")) api.ensureBiosDir(sysDir, b.trimEnd('/')) else api.ensureBios(sysDir, b)
                 if (system.core == "ppsspp") unpackAsset("native/PPSSPP.zip", sysDir, "PPSSPP/.rv-ok")
             }
             val file = cfg.optString("file")
@@ -188,11 +191,24 @@ class NativePlayerActivity : ComponentActivity() {
             }
             srmVersion = srm?.second
             srmLastHash = srm?.first?.let { hash(it) } ?: 0L
+            val state = withContext(Dispatchers.IO) { api.getState(cfg.optString("sys"), cfg.optString("file")) }
+            if (state != null && state.isNotEmpty()) resumeState = askResume(state)
             start(core, rom, srm?.first)
         } catch (e: Exception) {
             Log.w(TAG, "start failed", e)
             showStatus("Couldn't start the game: ${e.message ?: e.javaClass.simpleName}", progress = false)
         }
+    }
+
+    /** "Continue where you left off?" Returns the state to load, or null to start over. */
+    private suspend fun askResume(state: ByteArray): ByteArray? = kotlinx.coroutines.suspendCancellableCoroutine { k ->
+        AlertDialog.Builder(this)
+            .setTitle(cfg.optString("title", "Game"))
+            .setMessage("Continue where you left off?")
+            .setPositiveButton("Continue") { _, _ -> if (k.isActive) k.resumeWith(Result.success(state)) }
+            .setNegativeButton("Start over") { _, _ -> if (k.isActive) k.resumeWith(Result.success(null)) }
+            .setOnCancelListener { if (k.isActive) k.resumeWith(Result.success(state)) }
+            .show()
     }
 
     /** Support files shipped in the APK (PSP fonts/firmware data), unpacked once. */
@@ -248,7 +264,21 @@ class NativePlayerActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            view.getGLRetroEvents().collect { if (it is GLRetroView.GLRetroEvents.FrameRendered) frames++ }
+            view.getGLRetroEvents().collect {
+                if (it is GLRetroView.GLRetroEvents.FrameRendered) {
+                    frames++
+                    // Load the quick-resume state once the core is really running.
+                    if (frames == 40 && enabledCheats().isNotEmpty()) launch { loadCheats(); applyCheats() }
+                    if (frames == 20) resumeState?.let { st ->
+                        resumeState = null
+                        launch(Dispatchers.IO) {
+                            val ok = try { view.unserializeState(st) } catch (e: Exception) { false }
+                            Log.i(TAG, "resume state ${st.size} bytes ok=$ok")
+                            if (!ok) runOnUiThread { toast("Couldn't continue from the last save point; starting fresh.") }
+                        }
+                    }
+                }
+            }
         }
         lifecycleScope.launch {
             var last = frames
@@ -315,6 +345,74 @@ class NativePlayerActivity : ComponentActivity() {
         return true
     }
 
+    // --- cheats (the PC's libretro cheat lists, same as the browser player) ---
+    private var cheats: List<Pair<String, String>>? = null
+    private val cheatPrefs by lazy { getSharedPreferences("rv-cheats", MODE_PRIVATE) }
+    private val cheatKey get() = cfg.optString("sys") + "/" + cfg.optString("file")
+
+    private fun enabledCheats(): Set<Int> =
+        cheatPrefs.getString(cheatKey, "")!!.split(',').mapNotNull { it.toIntOrNull() }.toSet()
+
+    private fun applyCheats() {
+        val list = cheats ?: return
+        val on = enabledCheats()
+        val v = retroView ?: return
+        v.queueEvent {
+            runCatching {
+                com.swordfish.libretrodroid.LibretroDroid.resetCheat()
+                list.forEachIndexed { i, c -> if (i in on) com.swordfish.libretrodroid.LibretroDroid.setCheat(i, true, c.second) }
+            }.onFailure { Log.w(TAG, "cheats", it) }
+        }
+    }
+
+    private suspend fun loadCheats(): List<Pair<String, String>> {
+        cheats?.let { return it }
+        val q = "sys=${RvApi.enc(cfg.optString("sys"))}&file=${RvApi.enc(cfg.optString("file"))}&name=${RvApi.enc(cfg.optString("title"))}"
+        val arr = withContext(Dispatchers.IO) { runCatching { api.getJson("/cheats?$q").optJSONArray("cheats") }.getOrNull() }
+        val list = (0 until (arr?.length() ?: 0)).map { arr!!.getJSONObject(it).let { o -> o.optString("desc") to o.optString("code") } }
+        cheats = list
+        return list
+    }
+
+    private fun showCheats() {
+        lifecycleScope.launch {
+            val list = loadCheats()
+            if (list.isEmpty()) { toast("No cheats for this game."); retroView?.resumeGame(); return@launch }
+            val on = enabledCheats().toMutableSet()
+            val checked = BooleanArray(list.size) { it in on }
+            AlertDialog.Builder(this@NativePlayerActivity)
+                .setTitle("Cheats")
+                .setMultiChoiceItems(list.map { it.first }.toTypedArray(), checked) { _, i, c -> if (c) on += i else on -= i }
+                .setPositiveButton("Done") { _, _ ->
+                    cheatPrefs.edit().putString(cheatKey, on.sorted().joinToString(",")).apply()
+                    applyCheats(); retroView?.resumeGame()
+                }
+                .setOnCancelListener { retroView?.resumeGame() }
+                .show()
+        }
+    }
+
+    private fun changeDisc(disks: Int) {
+        val cur = runCatching { retroView!!.getCurrentDisk() }.getOrDefault(0)
+        AlertDialog.Builder(this).setTitle("Change disc")
+            .setSingleChoiceItems((1..disks).map { "Disc $it" }.toTypedArray(), cur) { d, i ->
+                runCatching { retroView?.changeDisk(i) }; d.dismiss(); retroView?.resumeGame()
+                toast("Disc ${i + 1} inserted")
+            }
+            .setOnCancelListener { retroView?.resumeGame() }
+            .show()
+    }
+
+    /** Quick resume: the whole emulator state to the PC, so any device continues here. */
+    private suspend fun saveResumePoint() {
+        val v = retroView ?: return
+        if (coreFailed || frames < 60) return
+        val st = withTimeoutOrNull(5000) { withContext(Dispatchers.IO) { try { v.serializeState() } catch (e: Exception) { null } } } ?: return
+        if (st.isEmpty()) return
+        val ok = withTimeoutOrNull(20000) { withContext(Dispatchers.IO) { api.putState(cfg.optString("sys"), cfg.optString("file"), st) } } ?: false
+        Log.i(TAG, "resume point ${st.size} bytes saved=$ok")
+    }
+
     private fun askExit() {
         if (exiting) return
         if (guest != null) {
@@ -324,15 +422,17 @@ class NativePlayerActivity : ComponentActivity() {
             return
         }
         retroView?.pauseGame()
+        val disks = runCatching { retroView?.getAvailableDisks() ?: 0 }.getOrDefault(0)
+        val items = mutableListOf<Pair<String, () -> Unit>>(
+            "Keep playing" to { retroView?.resumeGame(); Unit },
+            "Cheats" to { showCheats() },
+        )
+        if (disks > 1) items += "Change disc (now ${runCatching { retroView!!.getCurrentDisk() + 1 }.getOrDefault(1)} of $disks)" to { changeDisc(disks) }
+        items += (if (netplay == null) "Invite players (multiplayer)" else "Share the invite again") to { invitePlayers() }
+        items += "Save and exit" to { exitGame() }
         AlertDialog.Builder(this)
             .setTitle(cfg.optString("title", "Game"))
-            .setItems(arrayOf("Keep playing", if (netplay == null) "Invite players (multiplayer)" else "Share the invite again", "Save and exit")) { _, which ->
-                when (which) {
-                    1 -> invitePlayers()
-                    2 -> exitGame()
-                    else -> retroView?.resumeGame()
-                }
-            }
+            .setItems(items.map { it.first }.toTypedArray()) { _, which -> items[which].second() }
             .setOnCancelListener { retroView?.resumeGame() }
             .show()
     }
@@ -386,6 +486,7 @@ class NativePlayerActivity : ComponentActivity() {
             setBackgroundColor(0xCC000000.toInt())
         }, FrameLayout.LayoutParams(-1, -1))
         lifecycleScope.launch {
+            saveResumePoint()
             val ok = if (cfg.optBoolean("signedIn")) uploadSrm(true) else true
             finishWith(if (ok) "ok" else "saveFailed")
         }
@@ -397,6 +498,7 @@ class NativePlayerActivity : ComponentActivity() {
         exiting = true
         srmJob?.cancel()
         lifecycleScope.launch {
+            saveResumePoint()
             if (cfg.optBoolean("signedIn")) uploadSrm(true)
             if (current === this@NativePlayerActivity) current = null
             finish()
