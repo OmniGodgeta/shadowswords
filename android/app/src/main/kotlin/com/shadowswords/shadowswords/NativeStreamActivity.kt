@@ -76,6 +76,7 @@ class NativeStreamActivity : ComponentActivity() {
 
     // video
     private var codec: MediaCodec? = null
+    private var c0Logged = -1
     private var vw = 0; private var vh = 0
     @Volatile private var surfaceReady = false
     private var lastFrameId = -1
@@ -178,7 +179,7 @@ class NativeStreamActivity : ComponentActivity() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             val dm = resources.displayMetrics
             val settings = JSONObject()
-                .put("encoder", "h264enc").put("framerate", 60).put("video_bitrate", cfg.optInt("bitrate", 8000))
+                .put("encoder", if (hevc) "h265enc" else "h264enc").put("framerate", 60).put("video_bitrate", bitrate())
                 .put("manual_resolution", false)
                 .put("initialClientWidth", maxOf(dm.widthPixels, dm.heightPixels))
                 .put("initialClientHeight", minOf(dm.widthPixels, dm.heightPixels))
@@ -210,6 +211,25 @@ class NativeStreamActivity : ComponentActivity() {
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { Log.i(TAG, "closed $code $reason") }
     }
 
+    // RV-48: H.265 gives the same picture for about half the data. Asked for
+    // only when the phone decodes it in hardware; frames say which codec they
+    // carry, so an H.264 answer still plays.
+    private val hevc: Boolean by lazy {
+        cfg.optString("codec") != "h264" && runCatching {
+            android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.any { ci ->
+                !ci.isEncoder && ci.supportedTypes.any { it.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, true) } &&
+                    (Build.VERSION.SDK_INT < 29 || ci.isHardwareAccelerated)
+            }
+        }.getOrDefault(false)
+    }
+    private fun bitrate(): Int {
+        val base = cfg.optInt("bitrate", 8000)
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val metered = runCatching { cm.isActiveNetworkMetered }.getOrDefault(false)
+        // Away from home (mobile data), H.265 at 60 % keeps the H.264 picture.
+        return if (hevc && metered) (base * 6 / 10) else base
+    }
+
     private fun send(s: String) { runCatching { ws?.send(s) } }
     private fun requestKeyframe() = send("REQUEST_KEYFRAME")
 
@@ -224,6 +244,7 @@ class NativeStreamActivity : ComponentActivity() {
         val w = ((b.get(6).toInt() and 0xff) shl 8) or (b.get(7).toInt() and 0xff)
         val h = ((b.get(8).toInt() and 0xff) shl 8) or (b.get(9).toInt() and 0xff)
         val mime = if ((type shr 4) == 5) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+        if (c0Logged != type shr 4) { c0Logged = type shr 4; Log.i(TAG, "video codec tag ${type shr 4} (asked ${if (hevc) "h265" else "h264"}, ${bitrate()} kbps)") }
         if (!surfaceReady) return
         var c = codec
         if (c == null || w != vw || h != vh) {
