@@ -98,7 +98,9 @@ class MainActivity : FlutterActivity() {
                 }
                 "ringerNormal" -> {
                     val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
-                    result.success(am?.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL)
+                    // Vibrate doesn't mute media on Android, so it doesn't mute the intro either
+                    // (the owner never heard it: his phone stays on vibrate). Only Silent does.
+                    result.success(am != null && am.ringerMode != android.media.AudioManager.RINGER_MODE_SILENT)
                 }
                 "updateMusic" -> {
                     val i = Intent(this, MusicService::class.java).apply {

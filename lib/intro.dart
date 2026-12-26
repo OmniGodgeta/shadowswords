@@ -16,7 +16,7 @@ const introStyles = <String, ({String asset, String audio, String label})>{
   'pixel': (asset: 'assets/intro/retroverse-intro-pixel.mp4', audio: 'assets/intro/retroverse-intro-pixel.m4a', label: 'Pixel'),
 };
 
-/// The phone's ringer is on normal (not silent or vibrate). Unknown -> false,
+/// The phone isn't on Silent (vibrate still plays, like any media). Unknown -> false,
 /// so a failure never makes the intro louder than intended.
 Future<bool> _ringerNormal() async {
   try {
@@ -42,7 +42,7 @@ class BootSting extends StatefulWidget {
 // Opening sting: a 3.5 s animated RetroVerse logo video with a short original
 // sound (assets/intro/*.mp4, rendered by tool/intro/). It plays over the
 // WebView while the site loads; tap skips it. Sound plays only when the
-// setting is on and the ringer is normal; it uses the media volume. If the
+// setting is on and the phone isn't on Silent; it uses the media volume. If the
 // video can't start within 3.5 s (codec or asset trouble, a slow first launch
 // after an update) the old text fade plays instead, with the same sound and
 // voice (v1.6.26: it used to be silent), so a launch is never stuck behind a
@@ -82,7 +82,7 @@ class _BootStingState extends State<BootSting> with SingleTickerProviderStateMix
       if (!mounted || _fallback || _closed) return;
       _giveUp?.cancel();
       final on = await _sound;
-      logEvent('intro: video, sound ${on ? "on" : "off (setting off or ringer silent/vibrate)"}');
+      logEvent('intro: video, sound ${on ? "on" : "off (setting off or phone on Silent)"}');
       await v.setVolume(on ? 1 : 0);
       v.addListener(_onVideoTick);
       await v.play();

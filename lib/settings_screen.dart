@@ -144,7 +144,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           SwitchListTile(
             title: const Text('Sound with the opening'),
-            subtitle: const Text('Uses media volume. Stays quiet when the phone is on silent or vibrate.'),
+            subtitle: const Text('Uses media volume. Stays quiet when the phone is on Silent.'),
             value: s.introSound,
             onChanged: (v) => setState(() => s.introSound = v),
           ),
