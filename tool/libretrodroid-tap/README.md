@@ -17,3 +17,9 @@ Built with NDK 28.2, CMake 3.22.1, `-DANDROID_STL=c++_static -DANDROID_PLATFORM=
 static buffer (`rvSingleBuf`, 8192 stereo frames) flushed through `handleAudioCallback` after each
 `core->retro_run()`. FreeIntv, O2EM, VecX and FreeChaF use that callback; without it they were silent
 and flooded logcat.
+
+## Patch 3: frame time callback (app 1.8.2)
+`environment.cpp`: `RETRO_ENVIRONMENT_SET_FRAME_TIME_CALLBACK` is accepted and stored in a global
+`rvFrameTime`; `libretrodroid.cpp` `step()` calls it with the core's own reference frame time before
+each `retro_run()`, and `destroy()` clears it. The buildbot TIC-80 core refused to load any cart
+("Cannot load game") without it.

@@ -17,19 +17,45 @@
  
      latencyTuner->tune();
  
---- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-25 15:54:41.272540967 -0500
-@@ -22,6 +22,7 @@
- )
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/environment.cpp	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/environment.cpp	2026-12-26 11:55:57.497063281 -0500
+@@ -31,6 +31,9 @@
+ #include "vfs/vfs.h"
+ #include "microphone/microphoneinterface.h"
  
- add_library(libretrodroid SHARED
-+        rvtap.cpp
-         libretrodroidjni.h
-         libretrodroidjni.cpp
-         libretrodroid.h
++// RetroVerse patch 3 (see SET_FRAME_TIME_CALLBACK below).
++struct retro_frame_time_callback rvFrameTime = { nullptr, 0 };
++
+ void Environment::initialize(
+     const std::string &requiredSystemDirectory,
+     const std::string &requiredSavesDirectory,
+@@ -318,6 +321,14 @@
+             LOGD("Called RETRO_ENVIRONMENT_SET_CONTROLLER_INFO");
+             return environment_handle_set_controller_info(static_cast<const struct retro_controller_info*>(data));
+ 
++        // RetroVerse patch 3: TIC-80 (and others) refuse to load without a
++        // frame time callback. Store it; step() feeds it a fixed frame time.
++        case RETRO_ENVIRONMENT_SET_FRAME_TIME_CALLBACK:
++            LOGD("Called RETRO_ENVIRONMENT_SET_FRAME_TIME_CALLBACK");
++            if (data == nullptr) return false;
++            rvFrameTime = *static_cast<const struct retro_frame_time_callback*>(data);
++            return true;
++
+         case RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE:
+             LOGD("Called RETRO_ENVIRONMENT_GET_AUDIO_VIDEO_ENABLE");
+             return false;
 --- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/libretrodroid.cpp	2026-05-24 04:44:44.000000000 -0400
-+++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-25 22:09:23.840960854 -0500
-@@ -61,8 +61,21 @@
++++ libretrodroid/src/main/cpp/libretrodroid.cpp	2026-12-26 11:56:01.961016137 -0500
+@@ -45,6 +45,8 @@
+ #include "errorcodes.h"
+ #include "vfs/vfs.h"
+ 
++extern struct retro_frame_time_callback rvFrameTime; // environment.cpp (patch 3)
++
+ namespace libretrodroid {
+ 
+ uintptr_t LibretroDroid::callback_get_current_framebuffer() {
+@@ -61,8 +63,21 @@
      LibretroDroid::getInstance().handleVideoRefresh(data, width, height, pitch);
  }
  
@@ -52,11 +78,24 @@
  }
  
  size_t LibretroDroid::callback_set_audio_sample_batch(const int16_t *data, size_t frames) {
-@@ -458,6 +471,7 @@
+@@ -415,6 +430,7 @@
  
-     for (size_t i = 0; i < frames * frameSpeed; i++)
+     core->retro_unload_game();
+     core->retro_deinit();
++    rvFrameTime = { nullptr, 0 }; // never call into an unloaded core
+ 
+     video = nullptr;
+     core = nullptr;
+@@ -456,8 +472,11 @@
+         frames = std::min(requestedFrames, 2u);
+     }
+ 
+-    for (size_t i = 0; i < frames * frameSpeed; i++)
++    for (size_t i = 0; i < frames * frameSpeed; i++) {
++        if (rvFrameTime.callback) rvFrameTime.callback(rvFrameTime.reference);
          core->retro_run();
-+        rvFlushSingle();
++    }
++    rvFlushSingle();
  
      if (video && !video->rendersInVideoCallback()) {
          video->renderFrame();
@@ -115,3 +154,13 @@
 +    return (jint) tmp.size();
 +}
 +}
+--- LibretroDroid-0.14.0/libretrodroid/src/main/cpp/CMakeLists.txt	2026-05-24 04:44:44.000000000 -0400
++++ libretrodroid/src/main/cpp/CMakeLists.txt	2026-12-25 15:54:41.272540967 -0500
+@@ -22,6 +22,7 @@
+ )
+ 
+ add_library(libretrodroid SHARED
++        rvtap.cpp
+         libretrodroidjni.h
+         libretrodroidjni.cpp
+         libretrodroid.h

@@ -95,6 +95,7 @@ object NativeSystems {
         Sys("n:supervision", "potator", Pad.TWO),
         Sys("n:megaduck", "sameduck", Pad.TWO),
         Sys("n:pokemini", "pokemini", Pad.TWO),
+        Sys("n:tic80", "tic80", Pad.FOUR),
         Sys("n:moto", "theodore", Pad.COMPUTER),
         Sys("n:cdtv", "puae", Pad.COMPUTER, mapOf("puae_model" to "CDTV"), bios = listOf("kick34005.CDTV", "kick34005.A500")),
         Sys("n:megadrivejp", "genesis_plus_gx", Pad.GENESIS),
