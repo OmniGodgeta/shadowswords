@@ -96,6 +96,13 @@ object NativeSystems {
         Sys("n:megaduck", "sameduck", Pad.TWO),
         Sys("n:pokemini", "pokemini", Pad.TWO),
         Sys("n:tic80", "tic80", Pad.FOUR),
+        Sys("n:bbcmicro", "b2", Pad.COMPUTER),
+        // LibretroDroid only speaks SET_VARIABLES, so a v2-options core falls
+        // back to the first value of each list ("Apple II (original)": no
+        // auto-start ROM, boots to the monitor). Set the core's real defaults.
+        Sys("n:apple2", "applewin", Pad.COMPUTER, mapOf("applewin_machine" to "Apple //e (enhanced)",
+            "applewin_slot4" to "Mockingboard C", "applewin_video_mode" to "Color TV")),
+        Sys("n:arcadia", "amiarcadia", Pad.TWO),
         Sys("n:moto", "theodore", Pad.COMPUTER),
         Sys("n:cdtv", "puae", Pad.COMPUTER, mapOf("puae_model" to "CDTV"), bios = listOf("kick34005.CDTV", "kick34005.A500")),
         Sys("n:megadrivejp", "genesis_plus_gx", Pad.GENESIS),

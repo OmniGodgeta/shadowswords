@@ -228,12 +228,24 @@ class NativePlayerActivity : ComponentActivity() {
         done.parentFile?.mkdirs(); done.writeText("ok")
     }
 
+    /**
+     * b2 (BBC Micro) types CHAIN"<last [tag] in the path>" at boot, so TOSEC
+     * names like "[bootfile]" fail with "Bad name". Without brackets it holds
+     * Shift instead and the disc's own !BOOT runs. Disc images are small: copy.
+     */
+    private fun bracketFree(rom: File): File {
+        if (system.core != "b2" || !rom.absolutePath.contains('[')) return rom
+        val dir = File(cacheDir, "b2-boot").apply { deleteRecursively(); mkdirs() }
+        val out = File(dir, rom.name.replace(Regex("[\\[\\]]"), "_"))
+        return runCatching { rom.copyTo(out, overwrite = true) }.getOrDefault(rom)
+    }
+
     private fun start(core: String, rom: File, srm: ByteArray?) {
         val sysDir = File(filesDir, "libretro/system").apply { mkdirs() }
         val saveDir = File(filesDir, "libretro/saves").apply { mkdirs() }
         val data = GLRetroViewData(this).apply {
             coreFilePath = core
-            gameFilePath = rom.absolutePath
+            gameFilePath = bracketFree(rom).absolutePath
             systemDirectory = sysDir.absolutePath
             savesDirectory = saveDir.absolutePath
             variables = system.variables.map { Variable(it.key, it.value) }.toTypedArray()
