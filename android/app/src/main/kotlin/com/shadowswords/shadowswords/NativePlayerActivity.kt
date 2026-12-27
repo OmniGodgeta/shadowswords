@@ -800,7 +800,52 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
                 }
             }
         }
+        // RV-49: the browser's saves for this game. Same emulator family, so
+        // most load; a different core version refuses and we say so.
+        lifecycleScope.launch {
+            val slots = withContext(Dispatchers.IO) { api.browserSlots(sysId, fileId) }
+            if (slots.isEmpty()) return@launch
+            list.addView(TextView(this@NativePlayerActivity).apply {
+                text = "From the browser"; textSize = 16f; setPadding(0, (14 * dp).toInt(), 0, (4 * dp).toInt())
+            })
+            for ((slot, at) in slots.take(6)) {
+                val name = if (slot == "auto") "Last browser session" else "Browser slot $slot"
+                val ago = android.text.format.DateUtils.getRelativeTimeSpanString(at, System.currentTimeMillis(), 60000L)
+                val load = android.widget.Button(this@NativePlayerActivity).apply { text = "Load" }
+                val row = LinearLayout(this@NativePlayerActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL
+                    addView(TextView(this@NativePlayerActivity).apply { text = "$name\n$ago" }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                    addView(load)
+                }
+                list.addView(row)
+                load.setOnClickListener {
+                    dlg.dismiss()
+                    lifecycleScope.launch {
+                        val st = withContext(Dispatchers.IO) { api.getState(sysId, fileId, slot) }?.let { rastate(it) }
+                        val ok = st != null && withContext(Dispatchers.IO) { runCatching { v.unserializeState(st) }.getOrDefault(false) }
+                        Log.i(TAG, "browser slot $slot loaded ok=$ok size=${st?.size}")
+                        toast(if (ok) "Loaded the browser save" else "This browser save doesn't open in the app (different emulator version)")
+                        v.resumeGame()
+                    }
+                }
+            }
+        }
         dlg.show()
+    }
+
+    /** The browser (EmulatorJS = RetroArch) wraps states as "RASTATE" chunks; the core wants the "MEM " chunk. */
+    private fun rastate(b: ByteArray): ByteArray {
+        if (b.size < 16 || String(b, 0, 7, Charsets.US_ASCII) != "RASTATE") return b
+        var i = 8
+        while (i + 8 <= b.size) {
+            val tag = String(b, i, 4, Charsets.US_ASCII)
+            val len = (b[i + 4].toInt() and 0xff) or ((b[i + 5].toInt() and 0xff) shl 8) or
+                ((b[i + 6].toInt() and 0xff) shl 16) or ((b[i + 7].toInt() and 0xff) shl 24)
+            if (len < 0 || i + 8 + len > b.size) break
+            if (tag == "MEM ") return b.copyOfRange(i + 8, i + 8 + len)
+            i += 8 + ((len + 7) and 7.inv())
+        }
+        return b
     }
 
     private fun takeShot() {

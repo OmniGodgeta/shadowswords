@@ -240,6 +240,26 @@ class RvApi(origin: String, private val auth: String, private val token: String)
         catch (e: Exception) { null } finally { c.disconnect() }
     }
 
+    /** RV-49: the browser's states for this game (slots that aren't the app's), newest first. */
+    fun browserSlots(sys: String, file: String): List<Pair<String, Long>> {
+        val c = open("$base/states/list")
+        return try {
+            if (c.responseCode != 200) return emptyList()
+            val arr = org.json.JSONArray(c.inputStream.bufferedReader().readText())
+            val out = mutableListOf<Pair<String, Long>>()
+            for (i in 0 until arr.length()) {
+                val g = arr.getJSONObject(i)
+                if (g.optString("sys") != sys || g.optString("file") != file) continue
+                val sl = g.optJSONArray("slots") ?: continue
+                for (j in 0 until sl.length()) {
+                    val o = sl.getJSONObject(j); val name = o.optString("slot")
+                    if (!Regex("^app\\d*$").matches(name)) out.add(name to o.optLong("mtime"))
+                }
+            }
+            out.sortedByDescending { it.second }
+        } catch (e: Exception) { emptyList() } finally { c.disconnect() }
+    }
+
     fun stateShot(sys: String, file: String, slot: String): ByteArray? {
         val c = open(stateUrl(sys, file, "&shot=1", slot))
         return try { if (c.responseCode == 200) c.inputStream.use { it.readBytes() } else null }
