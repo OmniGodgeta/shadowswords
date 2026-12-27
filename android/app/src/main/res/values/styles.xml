@@ -31,6 +31,7 @@
         <item name="android:textColorSecondary">#B8A88A</item>
         <item name="android:alertDialogTheme">@style/RvDialog</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+        <item name="android:buttonStyle">@style/RvButton</item>
     </style>
     <style name="RvDialog" parent="@android:style/Theme.Material.Dialog.Alert">
         <item name="android:windowBackground">@drawable/rv_dialog_bg</item>
@@ -45,6 +46,7 @@
         <item name="android:listDivider">@android:color/transparent</item>
         <item name="android:backgroundDimAmount">0.55</item>
         <item name="android:listPreferredItemHeightSmall">52dp</item>
+        <item name="android:buttonStyle">@style/RvButton</item>
     </style>
     <style name="RvDialogTitle" parent="@android:style/TextAppearance.Material.DialogWindowTitle">
         <item name="android:textColor">#E4B15A</item>
@@ -53,5 +55,13 @@
     </style>
     <style name="RvDialogButton" parent="@android:style/Widget.Material.Button.Borderless.Colored">
         <item name="android:textColor">#E4B15A</item>
+    </style>
+    <style name="RvButton" parent="@android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/rv_button_bg</item>
+        <item name="android:textColor">@color/rv_button_text</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
     </style>
 </resources>

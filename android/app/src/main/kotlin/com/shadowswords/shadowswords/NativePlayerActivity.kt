@@ -180,6 +180,7 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
         })
         col.addView(TextView(this).apply {
             this.text = cfg.optString("title").ifEmpty { cfg.optString("file").substringAfterLast('/').substringBeforeLast('.') }
+                .replace('_', ' ').replace(Regex("\\s+"), " ").trim()
             setTextColor(0xFFF4E9D2.toInt()); textSize = 24f; typeface = android.graphics.Typeface.DEFAULT_BOLD
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, (4 * dp).toInt(), 0, (14 * dp).toInt())
         })

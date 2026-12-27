@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- RV-51: gold-outlined pill for buttons inside the game screens. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="false">
+        <shape android:shape="rectangle"><corners android:radius="20dp"/>
+            <solid android:color="#00000000"/><stroke android:width="1dp" android:color="#44E4B15A"/></shape>
+    </item>
+    <item android:state_pressed="true">
+        <shape android:shape="rectangle"><corners android:radius="20dp"/>
+            <solid android:color="#E4B15A"/><stroke android:width="1dp" android:color="#E4B15A"/></shape>
+    </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle"><corners android:radius="20dp"/>
+            <solid android:color="#33E4B15A"/><stroke android:width="2dp" android:color="#E4B15A"/></shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle"><corners android:radius="20dp"/>
+            <solid android:color="#1FE4B15A"/><stroke android:width="1dp" android:color="#AAE4B15A"/></shape>
+    </item>
+</selector>
