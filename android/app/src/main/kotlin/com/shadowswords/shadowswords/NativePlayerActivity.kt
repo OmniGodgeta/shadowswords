@@ -156,23 +156,74 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
 
     // --- loading ---------------------------------------------------------------
 
+    // RV-52: cover, title and console with a gold progress bar while the
+    // emulator and game download, instead of a bare spinner.
     private fun showStatus(text: String, progress: Boolean = true) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+        val dp = resources.displayMetrics.density
+        val gold = 0xFFE4B15A.toInt()
+        val frame = FrameLayout(this).apply { setBackgroundColor(0xFF0B0910.toInt()) }
+        val bg = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; alpha = 0.28f
+            if (android.os.Build.VERSION.SDK_INT >= 31) setRenderEffect(android.graphics.RenderEffect.createBlurEffect(60f, 60f, android.graphics.Shader.TileMode.CLAMP))
         }
-        if (progress) box.addView(ProgressBar(this))
-        val tv = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 16f; gravity = Gravity.CENTER
-            setPadding(32, 24, 32, 24); this.text = text
+        frame.addView(bg, FrameLayout.LayoutParams(-1, -1))
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding((32 * dp).toInt(), 0, (32 * dp).toInt(), 0) }
+        val cover = android.widget.ImageView(this).apply {
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; adjustViewBounds = true
+            elevation = 12 * dp
         }
-        box.addView(tv)
-        if (!progress) box.addView(Button(this).apply {
-            this.text = "Back"; setOnClickListener { finishWith("error") }
+        row.addView(cover, LinearLayout.LayoutParams((150 * dp).toInt(), (200 * dp).toInt()).apply { rightMargin = (28 * dp).toInt() })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(TextView(this).apply {
+            this.text = cfg.optString("sysName").ifEmpty { system.alias.removePrefix("n:").uppercase() }.uppercase()
+            setTextColor(gold); textSize = 12f; letterSpacing = 0.18f; typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
+        col.addView(TextView(this).apply {
+            this.text = cfg.optString("title").ifEmpty { cfg.optString("file").substringAfterLast('/').substringBeforeLast('.') }
+            setTextColor(0xFFF4E9D2.toInt()); textSize = 24f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, (4 * dp).toInt(), 0, (14 * dp).toInt())
+        })
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true; max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(gold)
+            indeterminateTintList = android.content.res.ColorStateList.valueOf(gold)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x33E4B15A)
+            visibility = if (progress) android.view.View.VISIBLE else android.view.View.GONE
+        }
+        col.addView(bar, LinearLayout.LayoutParams(-1, (6 * dp).toInt()))
+        val tv = TextView(this).apply {
+            setTextColor(0xFFB8A88A.toInt()); textSize = 14f; setPadding(0, (10 * dp).toInt(), 0, 0); this.text = text
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(e: android.text.Editable?) {
+                    val pct = Regex("(\\d{1,3})%").find(e ?: "")?.groupValues?.get(1)?.toIntOrNull()
+                    if (pct != null) { bar.isIndeterminate = false; bar.setProgress(pct, true) } else bar.isIndeterminate = true
+                }
+            })
+        }
+        col.addView(tv)
+        if (!progress) col.addView(Button(this).apply {
+            this.text = "Back"; setOnClickListener { finishWith("error") }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (14 * dp).toInt() })
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        frame.addView(row, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         root.removeAllViews()
-        root.addView(box, FrameLayout.LayoutParams(-1, -1))
+        root.addView(frame, FrameLayout.LayoutParams(-1, -1))
         status = tv
+        val art = cfg.optString("art")
+        if (art.isNotEmpty()) lifecycleScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    val u = if (art.startsWith("http")) art else cfg.optString("origin").trimEnd('/') + "/" + art.trimStart('/')
+                    (java.net.URL(u).openConnection() as java.net.HttpURLConnection).run {
+                        connectTimeout = 5000; readTimeout = 8000
+                        inputStream.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    }
+                }.getOrNull()
+            }
+            if (bmp != null) { cover.setImageBitmap(bmp); bg.setImageBitmap(bmp) } else cover.visibility = android.view.View.GONE
+        } else cover.visibility = android.view.View.GONE
     }
 
     private suspend fun prepareAndStart() {
@@ -284,7 +335,9 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
         val game = bracketFree(rom).absolutePath.replace("\"", "")
         val lua = File(dir, "boot.lua")
         val pre = system.autotype?.let { "RV_TYPE = \"" + it.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r") + "\"\n" } ?: ""
-        lua.writeText(pre + assets.open("native/mame/keys.lua").bufferedReader().readText())
+        val tapeFile = File(dir, "tape").apply { delete() }
+        val pre2 = if (spec.contains("-cass")) "RV_TAPEFILE = \"${tapeFile.absolutePath}\"\n" else ""
+        lua.writeText(pre + pre2 + assets.open("native/mame/keys.lua").bufferedReader().readText())
         val (machine, media) = spec.split(" ", limit = 2)
         return File(dir, "game.cmd").apply {
             writeText("$machine -rompath \"${File(sysDir, "mame").absolutePath}\" -autoboot_script \"${lua.absolutePath}\" $media \"$game\"\n")
@@ -335,6 +388,7 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
                     if (frames == 40 && enabledCheats().isNotEmpty()) launch { loadCheats(); applyCheats() }
                     if (frames == 90 && rewindOn()) startRewind()
                     if (system.core == "neocd") neoCdTick(frames)
+                    if (system.mame?.contains("-cass") == true && frames % 30 == 0) tapeTick()
                     // EKA2L1 installs the N-Gage firmware on its first start but
                     // can't install the game card in that same session: start once more.
                     if (frames == 120 && ngageFresh) { ngageFresh = false; toast("N-Gage is set up. Starting the game…"); recreate() }
@@ -1093,6 +1147,18 @@ class NativePlayerActivity : ComponentActivity(), Cheevos.Listener {
         rewinding = false
         rewindRing.clear()
         rewindBtn?.let { root.removeView(it) }; rewindBtn = null
+    }
+
+    // RV-56: run tapes at 6x while they load (keys.lua writes cache/mame/tape).
+    private var tapeFast = false
+    private fun tapeTick() {
+        val v = retroView ?: return
+        val on = runCatching { File(cacheDir, "mame/tape").readText().trim() == "1" }.getOrDefault(false)
+        if (on == tapeFast || fast) return
+        tapeFast = on
+        v.frameSpeed = if (on) 6 else 1
+        Log.i(TAG, "tape ${if (on) "loading: 6x" else "done: normal speed"}")
+        if (on) toast("⏩ Loading the tape at 6× speed")
     }
 
     private fun toggleFast() {

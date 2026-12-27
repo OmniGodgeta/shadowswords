@@ -19,4 +19,39 @@
     <style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">
         <item name="android:windowBackground">?android:colorBackground</item>
     </style>
+    <!-- RV-51: the native player and stream screens: dark, gold accents; every
+         AlertDialog (game menu, Save slots, Controls, Screen filter) follows it. -->
+    <style name="RvGame" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorBackground">#141019</item>
+        <item name="android:colorAccent">#E4B15A</item>
+        <item name="android:colorPrimary">#E4B15A</item>
+        <item name="android:colorControlActivated">#E4B15A</item>
+        <item name="android:textColorPrimary">#F4E9D2</item>
+        <item name="android:textColorSecondary">#B8A88A</item>
+        <item name="android:alertDialogTheme">@style/RvDialog</item>
+        <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+    </style>
+    <style name="RvDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/rv_dialog_bg</item>
+        <item name="android:colorBackground">#141019</item>
+        <item name="android:colorAccent">#E4B15A</item>
+        <item name="android:colorControlActivated">#E4B15A</item>
+        <item name="android:textColorPrimary">#F4E9D2</item>
+        <item name="android:textColorSecondary">#B8A88A</item>
+        <item name="android:textColorAlertDialogListItem">#F4E9D2</item>
+        <item name="android:windowTitleStyle">@style/RvDialogTitle</item>
+        <item name="android:buttonBarButtonStyle">@style/RvDialogButton</item>
+        <item name="android:listDivider">@android:color/transparent</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:listPreferredItemHeightSmall">52dp</item>
+    </style>
+    <style name="RvDialogTitle" parent="@android:style/TextAppearance.Material.DialogWindowTitle">
+        <item name="android:textColor">#E4B15A</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.04</item>
+    </style>
+    <style name="RvDialogButton" parent="@android:style/Widget.Material.Button.Borderless.Colored">
+        <item name="android:textColor">#E4B15A</item>
+    </style>
 </resources>

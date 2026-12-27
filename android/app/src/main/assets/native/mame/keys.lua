@@ -5,6 +5,9 @@
 --    the table names is held too (the computer has no joystick port).
 local RV_TYPE  = RV_TYPE  or nil
 local RV_DELAY = RV_DELAY or 150
+-- RV-56: the app fast-forwards while this file says "1" (a tape is playing)
+local RV_TAPEFILE = RV_TAPEFILE or nil
+local tape_last = nil
 local MAP = RV_MAP or {
   JOYCODE_1_HAT1UP = "KEYCODE_UP", JOYCODE_1_HAT1DOWN = "KEYCODE_DOWN",
   JOYCODE_1_HAT1LEFT = "KEYCODE_LEFT", JOYCODE_1_HAT1RIGHT = "KEYCODE_RIGHT",
@@ -43,6 +46,17 @@ emu.register_frame_done(function()
   if RV_TYPE and t == RV_DELAY then
     manager.machine.natkeyboard:post_coded(RV_TYPE)
     for _, c in pairs(manager.machine.cassettes) do c:play() end
+  end
+  if RV_TAPEFILE and t % 30 == 0 then
+    local playing = false
+    for _, c in pairs(manager.machine.cassettes) do
+      local ok, on = pcall(function() return c.is_playing and c.motor_state end)
+      if ok and on then playing = true end
+    end
+    if playing ~= tape_last then
+      tape_last = playing
+      pcall(function() local f = io.open(RV_TAPEFILE, "w"); f:write(playing and "1" or "0"); f:close() end)
+    end
   end
   -- several pad buttons may drive one key: hold it while any of them is down
   local held = {}

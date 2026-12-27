@@ -32,14 +32,14 @@
         <activity
             android:name=".NativePlayerActivity"
             android:exported="false"
-            android:theme="@style/NormalTheme"
+            android:theme="@style/RvGame"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode|navigation"
             android:hardwareAccelerated="true" />
         <activity
             android:name=".NativeStreamActivity"
             android:exported="false"
-            android:theme="@style/NormalTheme"
+            android:theme="@style/RvGame"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|density|uiMode|navigation"
             android:hardwareAccelerated="true" />
