@@ -256,7 +256,7 @@ class RvApi(origin: String, private val auth: String, private val token: String)
                     if (!Regex("^app\\d*$").matches(name)) out.add(name to o.optLong("mtime"))
                 }
             }
-            out.sortedByDescending { it.second }
+            out.sortedByDescending { it.second }.distinctBy { it.first }
         } catch (e: Exception) { emptyList() } finally { c.disconnect() }
     }
 
